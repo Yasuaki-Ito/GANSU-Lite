@@ -285,6 +285,25 @@ export abstract class HF {
     this.guessInitialFockMatrix();
   }
 
+  /**
+   * Called when the SCF has converged. A subclass that finds a way further down leaves
+   * its orbitals, density, Fock matrices and energy at the new starting point and
+   * returns true: the SCF then goes on from there. Returning false must leave the
+   * state untouched.
+   */
+  protected async afterConvergence(_callbacks?: SCFCallbacks): Promise<boolean> {
+    return false;
+  }
+
+  /**
+   * The spin densities, if this SCF is to treat alpha and beta as one coupled problem:
+   * one set of DIIS coefficients for both, and convergence of the densities as well as
+   * the energy (as GANSU2 does). Null keeps the energy test alone and a DIIS per channel.
+   */
+  protected spinDensities(): Matrix[] | null {
+    return null;
+  }
+
   /** Run the SCF procedure */
   async solve(callbacks?: SCFCallbacks): Promise<number> {
     if (callbacks?.eriBackend) this.eriBackend = callbacks.eriBackend;
@@ -327,17 +346,27 @@ export abstract class HF {
     callbacks?.onPhase?.('scf', 'start');
 
     let prevEnergy = 0;
+    let prevDensities: Matrix[] | null = null;
+    let iterLimit = this.maxIter;
+    if (this.spinDensities()) this.scfAccelerator.reset(true);
 
-    for (let iter = 0; iter < this.maxIter; iter++) {
+    for (let iter = 0; iter < iterLimit; iter++) {
       this.computeCoefficientMatrix();
       this.computeDensityMatrix();
       await this.computeFockMatrix();
-      const energy = this.computeEnergy();
+      let energy = this.computeEnergy();
 
       const deltaE = energy - prevEnergy;
       const totalEnergy = energy + this.nuclearRepulsionEnergy;
 
       callbacks?.onIteration?.(iter, totalEnergy, deltaE);
+
+      // RMS change of the spin densities; stationary energy alone is not enough where the
+      // spins can still move against each other
+      const densities = this.spinDensities();
+      const densityConverged = !densities ||
+        (prevDensities !== null && rmsChange(densities, prevDensities) < Math.sqrt(this.convergenceThreshold));
+      prevDensities = densities;
 
       // Switch to target grid when close to convergence (DFT only)
       let switchedThisIter = false;
@@ -351,10 +380,17 @@ export abstract class HF {
       // must never satisfy the convergence test: small systems (e.g. H2/STO-3G) converge
       // on the coarse grid within the same iteration and would otherwise return without
       // a single target-grid evaluation (1e-4 Eh error, ∫ρ off by 2e-4).
-      if (!switchedThisIter && iter > 0 && Math.abs(deltaE) < this.convergenceThreshold) {
-        callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
-        callbacks?.onPhase?.('scf', 'done');
-        return totalEnergy;
+      if (!switchedThisIter && iter > 0 && Math.abs(deltaE) < this.convergenceThreshold && densityConverged) {
+        if (!await this.afterConvergence(callbacks)) {
+          callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
+          callbacks?.onPhase?.('scf', 'done');
+          return totalEnergy;
+        }
+        // The accelerator's history leads back to the point just left
+        this.scfAccelerator.reset(true);
+        prevDensities = null;
+        iterLimit = iter + 1 + this.maxIter;
+        energy = this.getTotalEnergy() - this.nuclearRepulsionEnergy;
       }
 
       this.updateFockMatrix();
@@ -364,8 +400,18 @@ export abstract class HF {
       await new Promise<void>(r => setTimeout(r, 0));
     }
 
-    callbacks?.onProgress?.(`Warning: SCF did not converge in ${this.maxIter} iterations`);
+    callbacks?.onProgress?.(`Warning: SCF did not converge in ${iterLimit} iterations`);
     callbacks?.onPhase?.('scf', 'done');
     return this.getTotalEnergy();
   }
+}
+
+/** RMS difference between two sets of matrices */
+function rmsChange(a: Matrix[], b: Matrix[]): number {
+  let sum = 0, count = 0;
+  a.forEach((m, s) => {
+    for (let k = 0; k < m.data.length; k++) sum += (m.data[k] - b[s].data[k]) ** 2;
+    count += m.data.length;
+  });
+  return Math.sqrt(sum / count);
 }

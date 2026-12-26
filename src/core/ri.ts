@@ -649,6 +649,40 @@ export class RIData {
     return K;
   }
 
+  /** X_P^{μi} = Σ_λ B_P^{μλ} C[λ,i], stored as X[P * N * k + mu * k + i] with k = C.cols */
+  halfTransform(C: Matrix): Float64Array {
+    const N = this.nbasis, k = C.cols;
+    const B = this.bMatrix;
+    const X = new Float64Array(this.naux * N * k);
+    for (let row = 0; row < this.naux * N; row++) {
+      for (let lam = 0; lam < N; lam++) {
+        const b = B[row * N + lam];
+        if (b === 0) continue;
+        for (let i = 0; i < k; i++) X[row * k + i] += b * C.data[lam * k + i];
+      }
+    }
+    return X;
+  }
+
+  /** Exchange of the symmetric density D = Y C^T + C Y^T, K = Σ_P B_P D B_P, from the
+   *  half-transformed factors X = halfTransform(C) and Z = halfTransform(Y) with k columns.
+   *  Unlike buildExchange, D need not be positive (a first-order change of the density). */
+  buildExchangeSymmetric(X: Float64Array, Z: Float64Array, k: number): Matrix {
+    const N = this.nbasis;
+    const half = new Matrix(N, N);
+    for (let P = 0; P < this.naux; P++) {
+      const off = P * N * k;
+      for (let mu = 0; mu < N; mu++) {
+        for (let nu = 0; nu < N; nu++) {
+          let sum = 0;
+          for (let i = 0; i < k; i++) sum += Z[off + mu * k + i] * X[off + nu * k + i];
+          half.data[mu * N + nu] += sum;
+        }
+      }
+    }
+    return half.addMatrix(half.transpose());
+  }
+
   /** Build RHF Fock matrix: F = H + J - K
    *  J uses density P (which includes factor 2 for closed shell).
    *  K = Σ_i X^{μi} X^{νi} uses coefficients directly (no factor 2),

@@ -6,11 +6,15 @@ import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, traceProduct } from '../linalg/matmul';
 import { computeERIs } from './integrals2e';
-import type { EriBackend } from './hf';
+import type { EriBackend, SCFCallbacks } from './hf';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
+import {
+  lowestStabilityEigenvalue, rotateOrbitals, columns, symmetricProduct,
+  UNSTABLE_THRESHOLD, type ResponseBuilder,
+} from './uhfStability';
 
 export class UHF extends HF {
   private fockAlpha!: Matrix;
@@ -361,6 +365,147 @@ export class UHF extends HF {
         this.fockBeta = new Matrix(n, n, result.fock[1]);
       }
     }
+  }
+
+  // ── Internal stability ─────────────────────────────────────────────
+
+  private static readonly MAX_STABILITY_ROUNDS = 5;
+  private stabilityRounds = 0;
+  private stabilityScale = 1;
+  private stabilityLastEnergy = 0;
+
+  /** Alpha and beta differ from the start, or since a rotation off a saddle point */
+  private spinPolarized = false;
+
+  protected spinDensities(): Matrix[] | null {
+    return this.spinPolarized ? [this.densityAlpha, this.densityBeta] : null;
+  }
+
+  async solve(callbacks?: SCFCallbacks): Promise<number> {
+    this.spinPolarized = this.numAlphaSpins !== this.numBetaSpins || this.initialAlphaDensity !== undefined;
+    this.stabilityRounds = 0;
+    this.stabilityScale = 1;
+    return super.solve(callbacks);
+  }
+
+  /**
+   * Check that the converged UHF solution is a minimum with respect to real orbital
+   * rotations, and step down from it if it is a saddle point. Not for UKS: the Hessian
+   * here has no response of the functional.
+   */
+  protected async afterConvergence(callbacks?: SCFCallbacks): Promise<boolean> {
+    if (this.isDFT) return false;
+
+    const nocc: [number, number] = [this.numAlphaSpins, this.numBetaSpins];
+    const result = await lowestStabilityEigenvalue({
+      coeff: [this.coeffAlpha, this.coeffBeta],
+      fock: [this.fockAlpha, this.fockBeta],
+      nocc,
+      numMO: this.numMO,
+      response: this.stabilityResponse(),
+    });
+    if (!result) return false; // no occupied or no virtual orbital
+
+    const { eigenvalue, vector, converged } = result;
+    const unstable = eigenvalue < UNSTABLE_THRESHOLD;
+    callbacks?.onProgress?.(
+      `UHF stability: lowest Hessian eigenvalue ${eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})` +
+      (converged ? '' : ' — Davidson not converged'),
+    );
+    if (!unstable) return false;
+    if (this.stabilityRounds >= UHF.MAX_STABILITY_ROUNDS) {
+      callbacks?.onProgress?.(
+        `Warning: UHF still unstable after ${UHF.MAX_STABILITY_ROUNDS} rotations; the last solution is kept`,
+      );
+      return false;
+    }
+
+    // The SCF can come back to the same saddle point; the next step then reaches further.
+    const energyHere = this.getTotalEnergy();
+    const cameBack = this.stabilityRounds > 0 && Math.abs(energyHere - this.stabilityLastEnergy) < 1e-7;
+    this.stabilityScale = cameBack ? this.stabilityScale * 2 : 1;
+    this.stabilityLastEnergy = energyHere;
+    this.stabilityRounds++;
+    this.spinPolarized = true;
+
+    // Line search over the rotation angle, one Fock build each
+    const Ca = this.coeffAlpha, Cb = this.coeffBeta;
+    const sizeAlpha = nocc[0] * (this.numMO - nocc[0]);
+    const xa = vector.subarray(0, sizeAlpha), xb = vector.subarray(sizeAlpha);
+    const rotateBy = async (theta: number) => {
+      this.coeffAlpha = rotateOrbitals(Ca, xa, nocc[0], this.numMO, theta);
+      this.coeffBeta = rotateOrbitals(Cb, xb, nocc[1], this.numMO, theta);
+      this.computeDensityMatrix();
+      await this.computeFockMatrix();
+      this.computeEnergy();
+      return this.getTotalEnergy();
+    };
+    let bestTheta = 0, bestEnergy = energyHere;
+    for (const factor of [0.25, 0.5, 1, 2, 3]) {
+      const theta = factor * this.stabilityScale;
+      const e = await rotateBy(theta);
+      if (e < bestEnergy) { bestEnergy = e; bestTheta = theta; }
+    }
+    if (bestTheta === 0) bestTheta = this.stabilityScale; // none is lower: take the plain step
+    bestEnergy = await rotateBy(bestTheta);
+
+    callbacks?.onProgress?.(
+      `UHF stability: orbitals rotated by ${bestTheta} along the unstable direction ` +
+      `(round ${this.stabilityRounds}), E = ${bestEnergy.toFixed(10)}; SCF continues`,
+    );
+    return true;
+  }
+
+  /** Two-electron response to a first-order change of the orbitals, by the same route as the Fock matrix */
+  private stabilityResponse(): ResponseBuilder {
+    const n = this.numBasis;
+    const Cocc = [
+      columns(this.coeffAlpha, 0, this.numAlphaSpins),
+      columns(this.coeffBeta, 0, this.numBetaSpins),
+    ];
+
+    const ri = this._riData;
+    if (ri) {
+      const X = Cocc.map(C => ri.halfTransform(C));
+      return (Y) => {
+        const J = ri.buildCoulomb(symmetricProduct(Y[0], Cocc[0]).addMatrix(symmetricProduct(Y[1], Cocc[1])));
+        const V = (s: 0 | 1) =>
+          J.subMatrix(ri.buildExchangeSymmetric(X[s], ri.halfTransform(Y[s]), Cocc[s].cols));
+        return [V(0), V(1)];
+      };
+    }
+
+    const zero = new Matrix(n, n);
+    return (Y) => {
+      const Da = symmetricProduct(Y[0], Cocc[0]);
+      const Db = symmetricProduct(Y[1], Cocc[1]);
+      const Dt = Da.addMatrix(Db);
+
+      if (this.eriBackend !== 'js' && isWasmAvailable()) {
+        const v = computeFockUhfWasm(this.eri.data, Da.data, Db.data, Dt.data, zero.data, n);
+        if (v) return [new Matrix(n, n, v.fockAlpha), new Matrix(n, n, v.fockBeta)];
+      }
+
+      const Va = new Matrix(n, n);
+      const Vb = new Matrix(n, n);
+      for (let i = 0; i < n; i++) {
+        for (let j = i; j < n; j++) {
+          let J = 0, Ka = 0, Kb = 0;
+          for (let k = 0; k < n; k++) {
+            for (let l = 0; l < n; l++) {
+              const kl = k * n + l;
+              const exchange = this.eri.get(i, k, j, l);
+              J += Dt.data[kl] * this.eri.get(i, j, k, l);
+              Ka += Da.data[kl] * exchange;
+              Kb += Db.data[kl] * exchange;
+            }
+          }
+          Va.set(i, j, J - Ka); Va.set(j, i, J - Ka);
+          Vb.set(i, j, J - Kb); Vb.set(j, i, J - Kb);
+        }
+      }
+      return [Va, Vb];
+    };
   }
 
   getTotalEnergy(): number {

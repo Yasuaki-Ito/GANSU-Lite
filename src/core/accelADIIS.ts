@@ -2,7 +2,7 @@
 
 import type { SCFAccelerator, SCFAccelInput, SCFAccelOutput } from './scfAccelerator';
 import { copyToFloatArray, type FloatArray } from '../linalg/matrix';
-import { DIIS } from './diis';
+import { ChannelDIIS } from './diis';
 
 export class AccelADIIS implements SCFAccelerator {
   readonly name = 'ADIIS+DIIS';
@@ -11,10 +11,11 @@ export class AccelADIIS implements SCFAccelerator {
   private fockHist: FloatArray[][] = [];
   private densHist: FloatArray[][] = [];
   private energyHist: number[] = [];
-  private diisInstances: DIIS[] = [];
+  private readonly diis: ChannelDIIS;
 
   constructor(maxHist?: number, switchThreshold?: number) {
     this.maxHist = maxHist ?? 8;
+    this.diis = new ChannelDIIS(this.maxHist);
     this.switchThreshold = switchThreshold ?? 0.1;
   }
 
@@ -22,13 +23,8 @@ export class AccelADIIS implements SCFAccelerator {
     const nCh = input.fock.length;
     const n2 = input.numBasis * input.numBasis;
 
-    // Ensure DIIS instances exist
-    while (this.diisInstances.length < nCh) this.diisInstances.push(new DIIS(this.maxHist, 2));
-
     // Feed DIIS
-    for (let ch = 0; ch < nCh; ch++) {
-      this.diisInstances[ch].push(copyToFloatArray(input.fock[ch]), copyToFloatArray(input.error[ch]));
-    }
+    this.diis.push(input.fock, input.error);
 
     // Store ADIIS history
     this.fockHist.push(input.fock.map(f => copyToFloatArray(f)));
@@ -51,12 +47,8 @@ export class AccelADIIS implements SCFAccelerator {
     }
 
     // Use DIIS if error is small enough
-    if (maxErr < this.switchThreshold && this.diisInstances[0].canExtrapolate()) {
-      const fockOut: FloatArray[] = [];
-      for (let ch = 0; ch < nCh; ch++) {
-        fockOut.push(this.diisInstances[ch].extrapolate());
-      }
-      return { fock: fockOut };
+    if (maxErr < this.switchThreshold && this.diis.canExtrapolate()) {
+      return { fock: this.diis.extrapolate(n2) };
     }
 
     // ADIIS: minimize Tr(F*ΔD) based energy estimate on simplex
@@ -139,11 +131,10 @@ export class AccelADIIS implements SCFAccelerator {
     return { fock: fockOut };
   }
 
-  reset() {
+  reset(coupleChannels?: boolean) {
     this.fockHist.length = 0;
     this.densHist.length = 0;
     this.energyHist.length = 0;
-    for (const d of this.diisInstances) d.reset();
-    this.diisInstances.length = 0;
+    this.diis.reset(coupleChannels);
   }
 }

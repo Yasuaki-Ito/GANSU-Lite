@@ -30,6 +30,8 @@ export interface SCFAccelOutput {
 
 export interface SCFAccelerator {
   accelerate(input: SCFAccelInput): SCFAccelOutput;
-  reset(): void;
+  /** Forget the history. With coupleChannels, DIIS extrapolates all spin channels with
+   *  one set of coefficients from here on (see ChannelDIIS); left out, that stays as is. */
+  reset(coupleChannels?: boolean): void;
   readonly name: string;
 }
