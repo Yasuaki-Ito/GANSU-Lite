@@ -621,7 +621,7 @@ function render(): void {
   }
 }
 
-// ── Broken-symmetry initial guess ────────────────────────────────────
+// ── Broken-symmetry initial guess (UKS only) ─────────────────────────
 
 /** Mix HOMO and LUMO from RHF coefficients to create alpha≠beta densities */
 function buildBrokenSymmetryGuess(uhf: UHF, C: Matrix, n: number, nocc: number): void {
@@ -722,10 +722,14 @@ async function runScan(): Promise<void> {
       for (const v of values) scanResults.push({ param: v, rhf: NaN });
     }
 
-    // ── Pass 2: UHF (reverse: large R → small R) ──
+    // ── Pass 2: UHF / UKS ──
+    // UHF checks its own stability and leaves an RHF-like saddle point by itself, so it
+    // scans forward like RHF. UKS has no stability analysis: it starts from a
+    // broken-symmetry guess at the largest R and scans back.
     if (enableUHF && !stopRequested) {
       let prevUHFAlpha: Matrix | null = null;
       let prevUHFBeta: Matrix | null = null;
+      const isKS = theoryChoice !== 'HF';
 
       // Broken-symmetry initial guess from RHF at largest R (even electrons only)
       let rhfCoeffsAtMax: Matrix | null = null;
@@ -734,7 +738,7 @@ async function runScan(): Promise<void> {
         : 0;
       const isEvenElectrons = totalE % 2 === 0;
 
-      if (isEvenElectrons) {
+      if (isKS && isEvenElectrons) {
         const lastAtoms = parseXYZ(selectedScenario.generateXYZ(values[values.length - 1]));
         const lastMol = new Molecular(lastAtoms, basis, charge, betaToAlpha);
         const lastRHF = await buildHFOrDFT(lastMol, basis, theoryChoice, 'RHF') as RHF;
@@ -743,8 +747,9 @@ async function runScan(): Promise<void> {
         rhfCoeffsAtMax = lastRHF.coefficients;
       }
 
-      for (let i = values.length - 1; i >= 0; i--) {
+      for (let step = 0; step < values.length; step++) {
         if (stopRequested) break;
+        const i = isKS ? values.length - 1 - step : step;
 
         const param = values[i];
         const atoms = parseXYZ(selectedScenario.generateXYZ(param));

@@ -75,10 +75,10 @@ export class DIIS {
    * spin has a single degree of freedom, so already three entries are too many.
    */
   dropDependent() {
-    const last = this.errorHistory.length - 1;
+    const newest = this.errorHistory[this.errorHistory.length - 1];
     const directions: FloatArray[] = [];
-    for (let i = last - 1; i >= 0; i--) {
-      const d = this.errorHistory[i].map((e, k) => e - this.errorHistory[last][k]);
+    for (let i = this.errorHistory.length - 2; i >= 0; i--) {
+      const d = this.errorHistory[i].map((e, k) => e - newest[k]);
       const norm = Math.sqrt(dotProduct(d, d));
       for (let pass = 0; pass < 2; pass++) {
         for (const q of directions) {
