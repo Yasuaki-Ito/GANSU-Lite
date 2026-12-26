@@ -33,6 +33,7 @@ export class UHF extends HF {
 
   async precomputeERI(onProgress?: (percent: number, msg?: string) => void, backend?: EriBackend) {
     if (this._riData) {
+      this.requireNoRangeSeparation();
       if (onProgress) onProgress(100, 'RI');
       return;
     }
@@ -193,6 +194,7 @@ export class UHF extends HF {
           this.densityTotal, this.coreHamiltonianMatrix,
           this.coeffAlpha, this.numAlphaSpins,
           this.coeffBeta, this.numBetaSpins,
+          hfExFrac,
         );
         this.fockAlpha = result.fockAlpha;
         this.fockBeta = result.fockBeta;

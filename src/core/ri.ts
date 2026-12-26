@@ -440,6 +440,11 @@ function yieldToUI(): Promise<void> {
   return new Promise<void>(r => setTimeout(r, 0));
 }
 
+/** K is quadratic in the occupied coefficients (J comes from the density), so √a·C gives a·K. */
+function scaleForExchange(C: Matrix, exchange: number): Matrix {
+  return exchange === 1 ? C : C.scale(Math.sqrt(exchange));
+}
+
 export class RIData {
   /** B[P * N * N + mu * N + nu] = fitting coefficient */
   readonly bMatrix: Float64Array;
@@ -686,9 +691,11 @@ export class RIData {
   /** Build RHF Fock matrix: F = H + J - K
    *  J uses density P (which includes factor 2 for closed shell).
    *  K = Σ_i X^{μi} X^{νi} uses coefficients directly (no factor 2),
-   *  so no 0.5 multiplier is needed (unlike conventional where K_conv = Σ P*(μk|νl) has factor 2). */
-  buildFockRHF(density: Matrix, coreH: Matrix, coefficients: Matrix, nocc: number): Matrix {
+   *  so no 0.5 multiplier is needed (unlike conventional where K_conv = Σ P*(μk|νl) has factor 2).
+   *  exchange scales K (hybrid functionals): F = H + J - exchange·K. */
+  buildFockRHF(density: Matrix, coreH: Matrix, coefficients: Matrix, nocc: number, exchange = 1): Matrix {
     const N = this.nbasis;
+    coefficients = scaleForExchange(coefficients, exchange);
 
     // Try WASM path
     if (isRIWasmAvailable()) {
@@ -716,13 +723,17 @@ export class RIData {
   /** Build UHF/ROHF Fock matrices: Fα = H + J(Ptot) - Kα, Fβ = H + J(Ptot) - Kβ
    *  J uses total density Ptot = Pα + Pβ.
    *  Kα = Σ_i X^{μi}_α X^{νi}_α uses alpha coefficients directly.
-   *  Kβ = Σ_i X^{μi}_β X^{νi}_β uses beta coefficients directly. */
+   *  Kβ = Σ_i X^{μi}_β X^{νi}_β uses beta coefficients directly.
+   *  exchange scales both K (hybrid functionals). */
   buildFockUHF(
     densityTotal: Matrix, coreH: Matrix,
     coeffAlpha: Matrix, noccAlpha: number,
     coeffBeta: Matrix, noccBeta: number,
+    exchange = 1,
   ): { fockAlpha: Matrix; fockBeta: Matrix } {
     const N = this.nbasis;
+    coeffAlpha = scaleForExchange(coeffAlpha, exchange);
+    coeffBeta = scaleForExchange(coeffBeta, exchange);
     const nn = N * N;
 
     // Try WASM path

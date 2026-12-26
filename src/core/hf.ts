@@ -90,6 +90,13 @@ export abstract class HF {
     }
   }
 
+  /** RI has no long-range integrals: a range-separated hybrid would silently lose that exchange. */
+  protected requireNoRangeSeparation() {
+    if (this._xcFunctional?.rangeSeparation?.beta) {
+      throw new Error(`${this._xcFunctional.name} needs stored ERIs: RI has no long-range exchange`);
+    }
+  }
+
   get isDFT(): boolean { return this._xcFunctional !== undefined; }
 
   constructor(

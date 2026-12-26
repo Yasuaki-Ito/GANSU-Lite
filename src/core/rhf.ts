@@ -38,6 +38,7 @@ export class RHF extends HF {
   async precomputeERI(onProgress?: (percent: number, msg?: string) => void, backend?: EriBackend) {
     if (this._riData) {
       // RI path: skip full ERI, RIData is set externally via setRIData()
+      this.requireNoRangeSeparation();
       if (onProgress) onProgress(100, 'RI');
       return;
     }
@@ -136,10 +137,9 @@ export class RHF extends HF {
       } else {
         this.fockMatrix = this._riData.buildFockRHF(
           this.densityMatrix, this.coreHamiltonianMatrix,
-          this.coefficientMatrix, this.numAlphaSpins,
+          this.coefficientMatrix, this.numAlphaSpins, hfExchangeFraction,
         );
         if (xc) {
-          // Hybrid: scale exchange and add V_xc
           this.adjustFockForHybrid(hfExchangeFraction);
         }
       }
@@ -262,13 +262,7 @@ export class RHF extends HF {
       for (let k = 0; k < n * n; k++) F.data[k] += this._lastVxc.data[k];
       this.fockMatrix = F;
     } else {
-      // RI hybrid: F already has full exchange, need to scale it
-      // F_HF = H + J - 0.5*K, we want H + J - 0.5*a0*K + V_xc
-      // F_new = H + J - 0.5*a0*K + V_xc = F_HF + (1-a0)*0.5*K + V_xc
-      // Since we can't easily get K separately with RI, just add V_xc
-      // (the RI path already built the full F with exchange)
-      // For now: approximate by scaling the exchange part
-      // This is inexact for RI hybrids; proper implementation needs separate J/K from RI
+      // RI: the exchange was scaled when F was built
       for (let k = 0; k < n * n; k++) {
         this.fockMatrix.data[k] += this._lastVxc.data[k];
       }

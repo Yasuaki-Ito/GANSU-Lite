@@ -34,6 +34,7 @@ export class ROHF extends HF {
 
   async precomputeERI(onProgress?: (percent: number, msg?: string) => void, backend?: EriBackend) {
     if (this._riData) {
+      this.requireNoRangeSeparation();
       if (onProgress) onProgress(100, 'RI');
       return;
     }
@@ -255,6 +256,7 @@ export class ROHF extends HF {
           this.densTotal, this.coreHamiltonianMatrix,
           this.coeff, this.numAlphaSpins,
           this.coeff, this.numBetaSpins,
+          hfExFrac,
         );
         this.fockAlpha = result.fockAlpha;
         this.fockBeta = result.fockBeta;
