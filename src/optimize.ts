@@ -621,46 +621,6 @@ function render(): void {
   }
 }
 
-// ── Broken-symmetry initial guess (UKS only) ─────────────────────────
-
-/** Mix HOMO and LUMO from RHF coefficients to create alpha≠beta densities */
-function buildBrokenSymmetryGuess(uhf: UHF, C: Matrix, n: number, nocc: number): void {
-  if (nocc <= 0 || nocc >= n) return;
-
-  const theta = Math.PI / 4;
-  const cosT = Math.cos(theta);
-  const sinT = Math.sin(theta);
-  const homo = nocc - 1;
-  const lumo = nocc;
-
-  // C_alpha: HOMO → cos θ · HOMO + sin θ · LUMO
-  const Ca = C.clone();
-  for (let r = 0; r < n; r++) {
-    Ca.set(r, homo, cosT * C.get(r, homo) + sinT * C.get(r, lumo));
-  }
-  // C_beta: HOMO → cos θ · HOMO − sin θ · LUMO
-  const Cb = C.clone();
-  for (let r = 0; r < n; r++) {
-    Cb.set(r, homo, cosT * C.get(r, homo) - sinT * C.get(r, lumo));
-  }
-
-  // P_alpha = Ca_occ · Ca_occ^T,  P_beta = Cb_occ · Cb_occ^T
-  const Pa = new Matrix(n, n);
-  const Pb = new Matrix(n, n);
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      let sa = 0, sb = 0;
-      for (let a = 0; a < nocc; a++) {
-        sa += Ca.get(i, a) * Ca.get(j, a);
-        sb += Cb.get(i, a) * Cb.get(j, a);
-      }
-      Pa.set(i, j, sa);
-      Pb.set(i, j, sb);
-    }
-  }
-  uhf.setInitialDensityGuessAlphaBeta(Pa, Pb);
-}
-
 // ── Run scan ─────────────────────────────────────────────────────────
 
 async function runScan(): Promise<void> {
@@ -723,33 +683,14 @@ async function runScan(): Promise<void> {
     }
 
     // ── Pass 2: UHF / UKS ──
-    // UHF checks its own stability and leaves an RHF-like saddle point by itself, so it
-    // scans forward like RHF. UKS has no stability analysis: it starts from a
-    // broken-symmetry guess at the largest R and scans back.
+    // Forward like RHF: the SCF checks its own stability and leaves an RHF-like saddle
+    // point by itself, so no broken-symmetry guess is needed.
     if (enableUHF && !stopRequested) {
       let prevUHFAlpha: Matrix | null = null;
       let prevUHFBeta: Matrix | null = null;
-      const isKS = theoryChoice !== 'HF';
 
-      // Broken-symmetry initial guess from RHF at largest R (even electrons only)
-      let rhfCoeffsAtMax: Matrix | null = null;
-      const totalE = selectedScenario.defaultCharge !== undefined
-        ? (values.length > 0 ? parseXYZ(selectedScenario.generateXYZ(values[0])).reduce((s, a) => s + a.atomicNumber, 0) : 0) - charge
-        : 0;
-      const isEvenElectrons = totalE % 2 === 0;
-
-      if (isKS && isEvenElectrons) {
-        const lastAtoms = parseXYZ(selectedScenario.generateXYZ(values[values.length - 1]));
-        const lastMol = new Molecular(lastAtoms, basis, charge, betaToAlpha);
-        const lastRHF = await buildHFOrDFT(lastMol, basis, theoryChoice, 'RHF') as RHF;
-        if (prevRHFDensity) lastRHF.setInitialDensityGuess(prevRHFDensity);
-        await lastRHF.solve({ eriBackend: 'js' });
-        rhfCoeffsAtMax = lastRHF.coefficients;
-      }
-
-      for (let step = 0; step < values.length; step++) {
+      for (let i = 0; i < values.length; i++) {
         if (stopRequested) break;
-        const i = isKS ? values.length - 1 - step : step;
 
         const param = values[i];
         const atoms = parseXYZ(selectedScenario.generateXYZ(param));
@@ -760,8 +701,6 @@ async function runScan(): Promise<void> {
 
           if (prevUHFAlpha && prevUHFBeta) {
             uhf.setInitialDensityGuessAlphaBeta(prevUHFAlpha, prevUHFBeta);
-          } else if (rhfCoeffsAtMax) {
-            buildBrokenSymmetryGuess(uhf, rhfCoeffsAtMax, mol.numBasis, mol.numAlphaSpins);
           }
 
           let lastDeltaE = Infinity;

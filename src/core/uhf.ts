@@ -11,6 +11,7 @@ import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
+import { XCResponse } from './xcResponse';
 import {
   lowestStabilityEigenvalue, rotateOrbitals, columns, symmetricProduct,
   UNSTABLE_THRESHOLD, type ResponseBuilder,
@@ -373,6 +374,8 @@ export class UHF extends HF {
   private stabilityRounds = 0;
   private stabilityScale = 1;
   private stabilityLastEnergy = 0;
+  /** The lowest converged solution rotated away from so far */
+  private lowestSaddle?: { energy: number; restore: () => void };
 
   /** Alpha and beta differ from the start, or since a rotation off a saddle point */
   private spinPolarized = false;
@@ -385,16 +388,29 @@ export class UHF extends HF {
     this.spinPolarized = this.numAlphaSpins !== this.numBetaSpins || this.initialAlphaDensity !== undefined;
     this.stabilityRounds = 0;
     this.stabilityScale = 1;
-    return super.solve(callbacks);
+    this.lowestSaddle = undefined;
+    const energy = await super.solve(callbacks);
+
+    // The SCF is not a descent: after a rotation it can still end above the point it left.
+    const saddle = this.lowestSaddle as { energy: number; restore: () => void } | undefined;
+    if (!saddle || energy <= saddle.energy + 1e-7) return energy;
+    saddle.restore();
+    callbacks?.onProgress?.(
+      `Warning: the SCF ended higher (E = ${energy.toFixed(10)}); back to the lowest converged, unstable solution`,
+    );
+    return this.getTotalEnergy();
   }
 
   /**
-   * Check that the converged UHF solution is a minimum with respect to real orbital
-   * rotations, and step down from it if it is a saddle point. Not for UKS: the Hessian
-   * here has no response of the functional.
+   * Check that the converged UHF/UKS solution is a minimum with respect to real orbital
+   * rotations, and step down from it if it is a saddle point.
    */
   protected async afterConvergence(callbacks?: SCFCallbacks): Promise<boolean> {
-    if (this.isDFT) return false;
+    const label = this.isDFT ? 'UKS' : 'UHF';
+    if (this._xcFunctional?.type === 'meta-GGA') {
+      callbacks?.onProgress?.('UKS stability: not analysed (no response of meta-GGA functionals)');
+      return false;
+    }
 
     const nocc: [number, number] = [this.numAlphaSpins, this.numBetaSpins];
     const result = await lowestStabilityEigenvalue({
@@ -409,13 +425,13 @@ export class UHF extends HF {
     const { eigenvalue, vector, converged } = result;
     const unstable = eigenvalue < UNSTABLE_THRESHOLD;
     callbacks?.onProgress?.(
-      `UHF stability: lowest Hessian eigenvalue ${eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})` +
+      `${label} stability: lowest Hessian eigenvalue ${eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})` +
       (converged ? '' : ' — Davidson not converged'),
     );
     if (!unstable) return false;
     if (this.stabilityRounds >= UHF.MAX_STABILITY_ROUNDS) {
       callbacks?.onProgress?.(
-        `Warning: UHF still unstable after ${UHF.MAX_STABILITY_ROUNDS} rotations; the last solution is kept`,
+        `Warning: ${label} still unstable after ${UHF.MAX_STABILITY_ROUNDS} rotations; the last solution is kept`,
       );
       return false;
     }
@@ -432,6 +448,7 @@ export class UHF extends HF {
     const Ca = this.coeffAlpha, Cb = this.coeffBeta;
     const sizeAlpha = nocc[0] * (this.numMO - nocc[0]);
     const xa = vector.subarray(0, sizeAlpha), xb = vector.subarray(sizeAlpha);
+    const undo = this.saveState();
     const rotateBy = async (theta: number) => {
       this.coeffAlpha = rotateOrbitals(Ca, xa, nocc[0], this.numMO, theta);
       this.coeffBeta = rotateOrbitals(Cb, xb, nocc[1], this.numMO, theta);
@@ -446,18 +463,59 @@ export class UHF extends HF {
       const e = await rotateBy(theta);
       if (e < bestEnergy) { bestEnergy = e; bestTheta = theta; }
     }
-    if (bestTheta === 0) bestTheta = this.stabilityScale; // none is lower: take the plain step
+    if (bestTheta === 0) {
+      if (this.isDFT) {
+        // The grid is not rotationally invariant: a degenerate orbital turns at no cost,
+        // but its eigenvalue can come out slightly negative.
+        undo();
+        callbacks?.onProgress?.('UKS stability: no lower energy along that direction; the solution is kept');
+        return false;
+      }
+      bestTheta = this.stabilityScale; // none is lower: take the plain step
+    }
+    if (!this.lowestSaddle || energyHere < this.lowestSaddle.energy) {
+      this.lowestSaddle = { energy: energyHere, restore: undo };
+    }
     bestEnergy = await rotateBy(bestTheta);
 
     callbacks?.onProgress?.(
-      `UHF stability: orbitals rotated by ${bestTheta} along the unstable direction ` +
+      `${label} stability: orbitals rotated by ${bestTheta} along the unstable direction ` +
       `(round ${this.stabilityRounds}), E = ${bestEnergy.toFixed(10)}; SCF continues`,
     );
     return true;
   }
 
-  /** Two-electron response to a first-order change of the orbitals, by the same route as the Fock matrix */
+  /** Remember the converged state; the returned function puts it back. */
+  private saveState(): () => void {
+    const { coeffAlpha, coeffBeta, densityAlpha, densityBeta, densityTotal, fockAlpha, fockBeta,
+      energy, _xcEnergy, _gridElectrons, _lastVxcA, _lastVxcB, stabilityRounds, spinPolarized } = this;
+    return () => {
+      Object.assign(this, { coeffAlpha, coeffBeta, densityAlpha, densityBeta, densityTotal, fockAlpha, fockBeta,
+        energy, _xcEnergy, _gridElectrons, _lastVxcA, _lastVxcB, stabilityRounds, spinPolarized });
+    };
+  }
+
+  /** Response of the Fock matrices to a first-order change of the orbitals */
   private stabilityResponse(): ResponseBuilder {
+    const xc = this._xcFunctional;
+    const twoElectron = this.twoElectronResponse(xc ? xc.exactExchangeFraction : 1);
+    if (!xc) return twoElectron;
+
+    // The coarse grid is enough here: eigenvalues move by ~1e-3 at most, and whether a
+    // rotation really goes down is decided by energies on the target grid.
+    const grid = this._coarseGrid ?? this._grid!;
+    const kernel = new XCResponse(xc, grid, this.primitiveShells, this.normFactors, this.numBasis, [
+      columns(this.coeffAlpha, 0, this.numAlphaSpins),
+      columns(this.coeffBeta, 0, this.numBetaSpins),
+    ]);
+    return (Y) => {
+      const V = twoElectron(Y), Vxc = kernel.apply(Y);
+      return [V[0].addMatrix(Vxc[0]), V[1].addMatrix(Vxc[1])];
+    };
+  }
+
+  /** J[δD_α + δD_β] − exchange · K[δD_s], by the same route as the Fock matrix */
+  private twoElectronResponse(exchange: number): ResponseBuilder {
     const n = this.numBasis;
     const Cocc = [
       columns(this.coeffAlpha, 0, this.numAlphaSpins),
@@ -469,8 +527,11 @@ export class UHF extends HF {
       const X = Cocc.map(C => ri.halfTransform(C));
       return (Y) => {
         const J = ri.buildCoulomb(symmetricProduct(Y[0], Cocc[0]).addMatrix(symmetricProduct(Y[1], Cocc[1])));
-        const V = (s: 0 | 1) =>
-          J.subMatrix(ri.buildExchangeSymmetric(X[s], ri.halfTransform(Y[s]), Cocc[s].cols));
+        if (exchange === 0) return [J, J];
+        const V = (s: 0 | 1) => {
+          const K = ri.buildExchangeSymmetric(X[s], ri.halfTransform(Y[s]), Cocc[s].cols);
+          return J.subMatrix(exchange === 1 ? K : K.scale(exchange));
+        };
         return [V(0), V(1)];
       };
     }
@@ -480,6 +541,9 @@ export class UHF extends HF {
       const Da = symmetricProduct(Y[0], Cocc[0]);
       const Db = symmetricProduct(Y[1], Cocc[1]);
       const Dt = Da.addMatrix(Db);
+      if (exchange !== 1) { // K is linear in the spin densities
+        for (let k = 0; k < n * n; k++) { Da.data[k] *= exchange; Db.data[k] *= exchange; }
+      }
 
       if (this.eriBackend !== 'js' && isWasmAvailable()) {
         const v = computeFockUhfWasm(this.eri.data, Da.data, Db.data, Dt.data, zero.data, n);
