@@ -19,7 +19,7 @@ import type { DFTConfig, HFMethod } from '../core/builder';
 import type { FunctionalName } from '../core/xcFunctional';
 import { Molecular } from '../core/molecular';
 import { BasisSet } from '../core/basisSet';
-import { RIData, generateAutoAuxBasis } from '../core/ri';
+import { RIData, defaultAuxBasis } from '../core/ri';
 import { atomicNumberToElementName } from '../core/constants';
 import { buildHF } from '../core/builder';
 import type { HF } from '../core/hf';
@@ -77,7 +77,7 @@ export function theorySelectHTML(
 export const HEAVY_ITERATIVE_EXCLUDE: TheoryChoice[] = ['TPSS'];
 
 /** Build an HF or DFT (KS) instance from a theory choice. For pure DFT
- *  (exact-exchange = 0) it auto-generates a Coulomb-fitting auxiliary basis
+ *  (exact-exchange = 0) it sets up the default auxiliary basis
  *  and switches to RI-J — same path as the worker uses. */
 export async function buildHFOrDFT(
   mol: Molecular, basisSet: BasisSet, theory: TheoryChoice,
@@ -90,7 +90,7 @@ export async function buildHFOrDFT(
   const hf = buildHF(mol, method, dftConfig);
   if (hf.xcFunctional && hf.xcFunctional.exactExchangeFraction === 0) {
     const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
-    const auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+    const auxBasis = defaultAuxBasis(basisSet, elementNames);
     const ri = await RIData.build(
       mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis, mol.atoms, auxBasis,
     );

@@ -29,7 +29,7 @@ No server, no upload, no install — all computations run locally in JavaScript 
 - **Basis sets:** STO-3G, 3-21G, 6-31G, cc-pVDZ, aug-cc-pVDZ, def2-SVP, def2-TZVP
 - **d/f functions:** spherical (5d/7f) or Cartesian (6d/10f). By default each basis set follows its own
   convention — cc-pVXZ and def2 spherical, Pople and STO sets Cartesian — and the Calculator can override it
-- **RI-J:** automatic for pure DFT (auto-generated or optimised cc-pVxZ-RIFIT auxiliary basis)
+- **RI-J:** automatic for pure DFT (def2-universal-jkfit auxiliary basis; generated from the primary basis from Sc on)
 - **Performance:** WebAssembly + SIMD acceleration, Web Worker for non-blocking UI
 
 ## Pages

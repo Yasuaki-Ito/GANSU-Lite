@@ -22,7 +22,7 @@ import { computeHessianAuto, type HessianResult } from './hessian';
 import { computeSOADDensity } from './initialGuess';
 import { writeMolden } from './moldenWriter';
 import { Matrix } from '../linalg/matrix';
-import { RIData, generateAutoAuxBasis } from './ri';
+import { RIData, defaultAuxBasis, defaultAuxBasisName } from './ri';
 import { computeRIMP2Energy, computeRIUMP2Energy } from './riMP2';
 import { atomicNumberToElementName } from './constants';
 import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from './eriWasm';
@@ -60,7 +60,7 @@ export interface WorkerRequest {
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
   dftConfig?: DFTConfig;
-  /** Density fitting chosen by the user. Without auxGBS an auxiliary basis is generated. */
+  /** Density fitting chosen by the user. Without auxGBS the default auxiliary basis is used. */
   ri?: { auxGBS?: string; auxName?: string };
 }
 
@@ -159,10 +159,11 @@ async function setupRI(
   let auxBasis: BasisSet;
   if (ri.auxGBS) {
     auxBasis = BasisSet.fromGBS(ri.auxGBS);
-    progress(`RI: using optimized auxiliary basis (${ri.auxName ?? 'user'})`);
+    progress(`RI: auxiliary basis (${ri.auxName ?? 'user'})`);
   } else {
-    auxBasis = generateAutoAuxBasis(basisSet, mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)));
-    progress('RI: using auto-generated auxiliary basis (even-tempered)');
+    const elementNames = mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber));
+    auxBasis = defaultAuxBasis(basisSet, elementNames);
+    progress(`RI: auxiliary basis (${defaultAuxBasisName(elementNames)})`);
   }
 
   let phase: 'ri-2c' | 'ri-3c' | 'ri-b' = 'ri-2c';
@@ -237,9 +238,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     // (TDDFT transforms the 4-center ERIs, so it needs them stored)
     const isPureDFT = hf.xcFunctional && hf.xcFunctional.exactExchangeFraction === 0;
     if (isPureDFT && !runCIS && !ri) {
-      post({ type: 'progress', message: 'Building RI-J auxiliary basis (auto)...' });
       const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
-      const auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+      post({ type: 'progress', message: `RI-J: auxiliary basis (${defaultAuxBasisName(elementNames)})` });
+      const auxBasis = defaultAuxBasis(basisSet, elementNames);
       const riData = await RIData.build(
         mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis,
         mol.atoms, auxBasis,

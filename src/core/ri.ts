@@ -13,6 +13,7 @@ import { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
 // jacobiEigenAsync no longer needed — using Cholesky decomposition instead
 import { BasisSet, ContractedGauss, ElementBasisSet } from './basisSet';
+import { DEF2_UNIVERSAL_JKFIT } from './jkfitBasis';
 import { atomicNumberToElementName, ELEMENT_NAME_TO_ATOMIC_NUMBER } from './constants';
 import {
   isRIWasmAvailable,
@@ -21,6 +22,34 @@ import {
   computeRIFockUhfWasm,
   packShells,
 } from './eriWasm';
+
+// ---------------------------------------------------------------------------
+// Default auxiliary basis
+// ---------------------------------------------------------------------------
+
+let jkfit: BasisSet | undefined;
+
+/**
+ * The auxiliary basis used unless the user picks another one: def2-universal-jkfit for
+ * the elements it covers here (H to Ca), generated from the primary basis for the others.
+ */
+export function defaultAuxBasis(primaryBasis: BasisSet, elementNames: string[]): BasisSet {
+  jkfit ??= BasisSet.fromGBS(DEF2_UNIVERSAL_JKFIT);
+  const elements = [...new Set(elementNames)];
+  const auxBasis = generateAutoAuxBasis(primaryBasis, elements.filter(e => !jkfit!.has(e)));
+  for (const e of elements) if (jkfit.has(e)) auxBasis.add(jkfit.get(e));
+  return auxBasis;
+}
+
+/** "def2-universal-jkfit", with the elements that take a generated set instead, for the log. */
+export function defaultAuxBasisName(elementNames: string[]): string {
+  jkfit ??= BasisSet.fromGBS(DEF2_UNIVERSAL_JKFIT);
+  const elements = [...new Set(elementNames)];
+  const generated = elements.filter(e => !jkfit!.has(e));
+  if (generated.length === 0) return 'def2-universal-jkfit';
+  if (generated.length === elements.length) return 'auto-generated';
+  return `def2-universal-jkfit; auto-generated for ${generated.join(', ')}`;
+}
 
 // ---------------------------------------------------------------------------
 // Auto auxiliary basis generation

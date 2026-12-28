@@ -627,19 +627,15 @@ export function initApp(root: HTMLElement) {
       return btn;
     };
 
-    const autoBtn = makeBtn('auto', 'Auto', t('tip.auxAuto'));
+    const autoBtn = makeBtn('auto', 'def2-universal-jkfit', t('tip.auxAuto'));
     auxBasisContainer.appendChild(autoBtn);
+    autoBtn.classList.add('active');
+    auxBasisValue = 'auto';
 
     if (hasOptimized) {
       const name = AUX_BASIS_MAP[basis];
       const optBtn = makeBtn('optimized', name, t('tip.auxOptimized'));
       auxBasisContainer.appendChild(optBtn);
-      // Default to optimized when available
-      optBtn.classList.add('active');
-      auxBasisValue = 'optimized';
-    } else {
-      autoBtn.classList.add('active');
-      auxBasisValue = 'auto';
     }
   }
 
@@ -1166,7 +1162,7 @@ export function initApp(root: HTMLElement) {
       if (useRI) {
         const auxGBS = auxBasisMode === 'optimized' ? await loadAuxGBS(basisName) : null;
         if (auxBasisMode === 'optimized' && !auxGBS) {
-          log('Optimized auxiliary basis not found. Falling back to auto-generated.', 'progress');
+          log('Auxiliary basis file not found. Using def2-universal-jkfit instead.', 'progress');
         }
         ri = auxGBS ? { auxGBS, auxName: AUX_BASIS_MAP[basisName] } : {};
       }

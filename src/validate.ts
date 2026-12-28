@@ -24,7 +24,7 @@ import { computeMullikenCharges, computeDipoleMoment } from './core/properties';
 import { initWasm, isWasmAvailable, isRIWasmAvailable, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from './core/eriWasm';
 import type { EriBackend } from './core/hf';
 import type { HFMethod } from './core/builder';
-import { RIData, generateAutoAuxBasis } from './core/ri';
+import { RIData, defaultAuxBasis } from './core/ri';
 import { computeRIMP2Energy, computeRIUMP2Energy } from './core/riMP2';
 import { atomicNumberToElementName } from './core/constants';
 import type { FunctionalName } from './core/xcFunctional';
@@ -708,7 +708,7 @@ async function runRICrossCheck(caseDef: RICrossCase, forceJS = false): Promise<C
     auxBasis = loaded;
   } else {
     const elementNames = mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber));
-    auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+    auxBasis = defaultAuxBasis(basisSet, elementNames);
   }
 
   const riData = await RIData.build(
@@ -800,7 +800,7 @@ async function runRIUHFCrossCheck(caseDef: RIOpenShellCase, forceJS = false): Pr
     auxBasis = loaded;
   } else {
     const elementNames = mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber));
-    auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+    auxBasis = defaultAuxBasis(basisSet, elementNames);
   }
 
   const riData = await RIData.build(
@@ -879,7 +879,7 @@ async function runRIROHFCrossCheck(caseDef: RIOpenShellCase, forceJS = false): P
     auxBasis = loaded;
   } else {
     const elementNames = mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber));
-    auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+    auxBasis = defaultAuxBasis(basisSet, elementNames);
   }
 
   const riData = await RIData.build(
@@ -995,7 +995,7 @@ async function runDFTCrossCheck(caseDef: DFTCrossCase): Promise<CaseResults> {
   if (caseDef.tolRIJ > 0) {
     const method = methodNames[0]; // use first method for RI-J check
     const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
-    const auxBasis = generateAutoAuxBasis(basisSet, elementNames);
+    const auxBasis = defaultAuxBasis(basisSet, elementNames);
 
     const hfRI = buildHF(mol, method, dftConfig);
     const riData = await RIData.build(

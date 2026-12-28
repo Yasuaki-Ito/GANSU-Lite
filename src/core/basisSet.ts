@@ -69,6 +69,10 @@ export class BasisSet {
     this.elementBasisSets.set(ebs.elementName, ebs);
   }
 
+  has(elementName: string): boolean {
+    return this.elementBasisSets.has(elementName);
+  }
+
   get(elementName: string): ElementBasisSet {
     const ebs = this.elementBasisSets.get(elementName);
     if (!ebs) throw new Error(`Basis set does not include element: ${elementName}`);

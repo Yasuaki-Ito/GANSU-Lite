@@ -12,7 +12,7 @@ import { computeFullAnalyticalHessian } from './analyticalHessian';
 import type { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
 import { atomicNumberToElementName } from './constants';
-import { RIData, generateAutoAuxBasis } from './ri';
+import { RIData, defaultAuxBasis } from './ri';
 
 // ── Atomic masses (amu, most abundant isotope) ───────────────────────
 
@@ -94,7 +94,7 @@ export async function computeNumericalHessian(
     // For pure DFT, set up RI-J auxiliary basis (matches main worker path)
     if (rhf.xcFunctional && rhf.xcFunctional.exactExchangeFraction === 0) {
       const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
-      const auxBasis = generateAutoAuxBasis(basis, elementNames);
+      const auxBasis = defaultAuxBasis(basis, elementNames);
       const riData = await RIData.build(
         mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis, mol.atoms, auxBasis,
       );
