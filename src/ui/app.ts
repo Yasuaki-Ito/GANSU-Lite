@@ -3,34 +3,22 @@
 import { parseXYZ } from '../core/parseXYZ';
 import { BasisSet } from '../core/basisSet';
 import { Molecular } from '../core/molecular';
-import { buildHF } from '../core/builder';
 import type { HFMethod } from '../core/builder';
 import { RHF } from '../core/rhf';
 import { UHF } from '../core/uhf';
 import { ROHF } from '../core/rohf';
-import { computeMullikenCharges, computeDipoleMoment, computeS2, computeLowdinCharges, computeWibergBondOrder, computeEnergyComponents } from '../core/properties';
 import { atomicNumberToElementName, ELEMENT_NAME_TO_ATOMIC_NUMBER, ATOMIC_GROUND_MULT } from '../core/constants';
 import { renderOrbitalDiagram, renderROHFOrbitalDiagram, renderUHFOrbitalDiagram } from './orbitalDiagram';
 import { renderConvergenceGraph } from './convergenceGraph';
 import { renderDensityHeatmap } from './densityHeatmap';
-import { Matrix } from '../linalg/matrix';
-import { computeMP2Energy, computeUMP2Energy, computeROMP2Energy } from '../core/mp2';
-import { computeCCSDEnergy, computeUCCSDEnergy, computeROCCSDEnergy } from '../core/ccsd';
-import { computeMP3Energy, computeUMP3Energy, computeROMP3Energy } from '../core/mp3';
-import { computeCIS, type CISExcitedState } from '../core/cis';
 import { renderSpectrumChart } from './spectrumChart';
-import { computeSOADDensity } from '../core/initialGuess';
-import { writeMolden } from '../core/moldenWriter';
 import { runSCFJob, type WorkerRequest, type WorkerResponse, type WorkerResult, type EriBackend, type SCFAccelMethod, type SCFAccelParams } from '../core/scfJob';
-import { getCalibration, getWasmPostHFThreshold } from '../core/calibration';
-import { isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from '../core/eriWasm';
+import { getCalibration } from '../core/calibration';
 import { toggleTheme } from './theme';
 import { renderMoleculePreview } from './moleculeViewer3D';
 import { ProgressTracker, type StepDef } from './progressTracker';
 import { t, toggleLang, initLang } from './i18n';
 import { renderHeader } from './nav';
-import { RIData, generateAutoAuxBasis } from '../core/ri';
-import { computeRIMP2Energy, computeRIUMP2Energy } from '../core/riMP2';
 import type { DFTConfig } from '../core/builder';
 import type { FunctionalName } from '../core/xcFunctional';
 import type { GridLevel } from '../core/grid';
@@ -1173,24 +1161,27 @@ export function initApp(root: HTMLElement) {
       const t0 = performance.now();
 
       // Web Worker; if it cannot run, the same job on the main thread
-      // RI runs on main thread only (needs async auxiliary basis loading)
       const cisOpts = runCIS ? { runCIS: true, excitedTriplet, cisNStates, fullCasida } : undefined;
-      let workerResult: WorkerResult;
+      let ri: WorkerRequest['ri'];
       if (useRI) {
-        workerResult = await runOnMainThread(xyzText, gbsText, method, charge, multiplicity, runMP2, runMP3, runCCSD, initialGuess, eriBackend, useRI, auxBasisMode, scfAccelMethod, scfAccelParams, atoms, log, handleProgress, iterHistory, handleStep, handleIteration, dftConfig, cisOpts);
-      } else {
-        try {
-          const run = runInWorker(xyzText, gbsText, method, charge, multiplicity, runMP2, runMP3, runCCSD, initialGuess, eriBackend, scfAccelMethod, scfAccelParams, log, handleProgress, iterHistory, handleStep, handleIteration, dftConfig, cisOpts, runGradient, runHessian, runADC2, runD2, dispersion);
-          cancelWorker = run.cancel;
-          workerResult = await run.promise;
-        } catch (workerErr) {
-          // Cancelled, or an error of the calculation itself, which would only come up again
-          if (!(workerErr instanceof WorkerUnavailableError)) throw workerErr;
-          log(t('log.workerFallback'), 'progress');
-          cancelWorker = null;
-          iterHistory.length = 0;
-          workerResult = await workerErr.runHere();
+        const auxGBS = auxBasisMode === 'optimized' ? await loadAuxGBS(basisName) : null;
+        if (auxBasisMode === 'optimized' && !auxGBS) {
+          log('Optimized auxiliary basis not found. Falling back to auto-generated.', 'progress');
         }
+        ri = auxGBS ? { auxGBS, auxName: AUX_BASIS_MAP[basisName] } : {};
+      }
+      let workerResult: WorkerResult;
+      try {
+        const run = runInWorker(xyzText, gbsText, method, charge, multiplicity, runMP2, runMP3, runCCSD, initialGuess, eriBackend, scfAccelMethod, scfAccelParams, log, handleProgress, iterHistory, handleStep, handleIteration, dftConfig, cisOpts, runGradient, runHessian, runADC2, runD2, dispersion, ri);
+        cancelWorker = run.cancel;
+        workerResult = await run.promise;
+      } catch (workerErr) {
+        // Cancelled, or an error of the calculation itself, which would only come up again
+        if (!(workerErr instanceof WorkerUnavailableError)) throw workerErr;
+        log(t('log.workerFallback'), 'progress');
+        cancelWorker = null;
+        iterHistory.length = 0;
+        workerResult = await workerErr.runHere();
       }
 
       const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
@@ -1245,6 +1236,7 @@ export function initApp(root: HTMLElement) {
     runADC2?: boolean,
     runD2?: boolean,
     dispersion?: 'none' | 'd2' | 'd3bj',
+    ri?: WorkerRequest['ri'],
   ): { promise: Promise<WorkerResult>; cancel: () => void } {
     let cancelFn: () => void = () => {};
     const request: WorkerRequest = {
@@ -1252,6 +1244,7 @@ export function initApp(root: HTMLElement) {
       calibration: getCalibration(),
       baseUrl: import.meta.env.BASE_URL,
       dftConfig,
+      ri,
       ...(cisOpts?.runCIS ? { runCIS: true, excitedTriplet: cisOpts.excitedTriplet, cisNStates: cisOpts.cisNStates, fullCasida: cisOpts.fullCasida } : {}),
       ...(runADC2 ? { runADC2: true, excitedTriplet: root.querySelector<HTMLSelectElement>('#cis-spin-type')!.value === 'triplet', cisNStates: +(root.querySelector<HTMLInputElement>('#cis-nstates')!.value) || 5 } : {}),
     };
@@ -1315,470 +1308,6 @@ export function initApp(root: HTMLElement) {
       worker.postMessage(request);
     });
     return { promise, cancel: () => cancelFn() };
-  }
-
-  async function runOnMainThread(
-    xyzText: string, gbsText: string, method: HFMethod, charge: number, multiplicity: number, runMP2: boolean, runMP3: boolean, runCCSD: boolean,
-    initialGuess: 'core' | 'sad' | 'gwh', eriBackend: EriBackend, useRI: boolean, auxBasisMode: string, scfAccelMethod: SCFAccelMethod, scfAccelParams: SCFAccelParams,
-    atoms: ReturnType<typeof parseXYZ>,
-    log: (msg: string, cls: string) => void,
-    handleProgress: (msg: string) => void,
-    iterHistory: Array<{ iter: number; deltaE: number }>,
-    handleStep: (id: string, status: 'start' | 'done' | 'update', detail?: string) => void,
-    handleIteration: (iter: number, deltaE: number) => void,
-    dftConfig?: DFTConfig,
-    cisOpts?: { runCIS: boolean; excitedTriplet: boolean; cisNStates: number; fullCasida?: boolean },
-  ): Promise<WorkerResult> {
-    // CCSD progress: extract short detail for the progress tracker popup
-    const ccsdDetail = (msg: string): string => {
-      const m = msg.match(/iter\s+(\d+).*ΔE\s*=\s*([^\s]+)/);
-      if (m) return `Iter ${m[1]}  dE=${m[2]}`;
-      if (msg.includes('MP2 initial guess')) return 'MP2 initial guess';
-      const cm = msg.match(/converged after (\d+)/);
-      if (cm) return `Converged (${cm[1]} iter)`;
-      if (msg.includes('MO integral')) return 'MO transform';
-      if (msg.includes('semicanonical')) return 'Semicanonical orbitals';
-      return msg.replace(/^(U?R?O?CCSD:\s*)/i, '');
-    };
-    const ccsdProgress = (msg: string) => {
-      handleProgress(msg);
-      handleStep('ccsd', 'update', ccsdDetail(msg));
-    };
-
-    handleStep('setup', 'start');
-    const betaToAlpha = Math.floor((multiplicity - 1) / 2);
-    const basisSet = applyPurity(BasisSet.fromGBS(gbsText));
-    const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
-    const basisDesc = mol.sphericalTransform ? `${mol.numSpherical} spherical (${mol.numBasis} Cartesian)` : `${mol.numBasis}`;
-    log(`Atoms: ${atoms.length}, Basis: ${basisDesc}, Electrons: ${mol.numElectrons}`, 'progress');
-
-    const ab = getActiveBackend();
-    const mainBackend = ab === 'wasm-simd' ? 'WASM SIMD' : ab === 'wasm' ? 'WASM' : 'JS';
-    log(`Config: ${mainBackend}, convergence 1e-8`, 'progress');
-
-    const hf = buildHF(mol, method, dftConfig);
-    if (dftConfig) {
-      log(`DFT: ${dftConfig.functional}, grid=${dftConfig.gridLevel ?? 'medium'}, ${hf.grid?.length ?? 0} grid points`, 'progress');
-    }
-
-    // RI setup: load or generate auxiliary basis and precompute fitting coefficients
-    handleStep('setup', 'done', `${atoms.length} atoms, ${basisDesc} basis`);
-
-    let riData: RIData | undefined;
-    if (useRI && (hf instanceof RHF || hf instanceof UHF || hf instanceof ROHF)) {
-      let auxBasis: BasisSet | undefined;
-      if (auxBasisMode === 'optimized') {
-        const auxGBSText = await loadAuxGBS(basisGroup.value);
-        if (auxGBSText) {
-          auxBasis = BasisSet.fromGBS(auxGBSText);
-          log(`RI: using optimized auxiliary basis (${AUX_BASIS_MAP[basisGroup.value]})`, 'progress');
-        } else {
-          log('Optimized auxiliary basis not found. Falling back to auto-generated.', 'progress');
-        }
-      }
-      if (!auxBasis) {
-        // Auto-generate auxiliary basis from product of primary basis exponents
-        const elementNames = mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber));
-        auxBasis = generateAutoAuxBasis(basisSet, elementNames);
-        log('RI: using auto-generated auxiliary basis (product basis)', 'progress');
-      }
-      handleStep('ri-2c', 'start');
-      let riPhase: 'ri-2c' | 'ri-3c' | 'ri-b' = 'ri-2c';
-      riData = await RIData.build(
-        mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis,
-        mol.atoms, auxBasis,
-        (msg) => {
-          handleProgress(msg);
-          if (riPhase === 'ri-2c' && msg.includes('3-center')) {
-            handleStep('ri-2c', 'done');
-            handleStep('ri-3c', 'start');
-            riPhase = 'ri-3c';
-          } else if (riPhase === 'ri-3c' && msg.includes('B matrix')) {
-            handleStep('ri-3c', 'done');
-            handleStep('ri-b', 'start');
-            riPhase = 'ri-b';
-          }
-          // Update current step detail
-          if (riPhase === 'ri-2c') {
-            if (msg.includes('2-center')) handleStep('ri-2c', 'update', '(P|Q)');
-            else if (msg.includes('Cholesky')) handleStep('ri-2c', 'update', 'Cholesky');
-          } else if (riPhase === 'ri-3c') {
-            const m = msg.match(/(\d+)%/);
-            if (m) handleStep('ri-3c', 'update', `${m[1]}%`);
-          }
-        },
-      );
-      handleStep(riPhase, 'done');
-      hf.setRIData(riData);
-      log(`RI: ${riData.naux} auxiliary basis functions`, 'progress');
-    }
-
-    if (initialGuess === 'sad') {
-      handleProgress(t('log.sadInit'));
-      const sadDensity = computeSOADDensity(mol.atoms, basisSet, mol.numBasis, mol.atomToBasisRange);
-      hf.setInitialDensityGuess(sadDensity);
-    } else if (initialGuess === 'gwh') {
-      hf.setInitialGuessType('gwh');
-    }
-
-    const totalEnergy = await hf.solve({
-      onIteration: (iter, energy, deltaE) => {
-        const line = `Iter ${String(iter).padStart(3)}: E = ${energy.toFixed(10)}  dE = ${deltaE.toExponential(4)}`;
-        log(line, 'iteration');
-        iterHistory.push({ iter, deltaE });
-        handleIteration(iter, deltaE);
-      },
-      onProgress: (msg) => handleProgress(msg),
-      onPhase: (phase, status) => handleStep(phase, status),
-      eriBackend,
-      scfAccelMethod,
-      scfAccelParams,
-    });
-
-    let orbitalEnergies: number[] = [];
-    let mullikenCharges: number[] = [];
-    let dipole = { x: 0, y: 0, z: 0, total: 0, debye: 0 };
-    let numOccupied = 0;
-
-    let mp2Energy: number | undefined;
-    let mp3Energy: number | undefined;
-    let ccsdEnergy: number | undefined;
-    let moldenText: string | undefined;
-    let cisStates: CISExcitedState[] | undefined;
-    let cisIsTriplet = false;
-    if (hf instanceof RHF) {
-      orbitalEnergies = Array.from(hf.orbitalEnergies).slice(0, hf.numMO);
-      numOccupied = mol.numAlphaSpins;
-      const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
-      if (runMP2) {
-        handleStep('mp2', 'start');
-        if (riData) {
-          handleProgress('Computing RI-MP2 correlation energy...');
-          mp2Energy = computeRIMP2Energy(hf.coefficients, hf.orbitalEnergies, riData, numOccupied, mol.numBasis);
-        } else if (useWasmPH) {
-          handleProgress('Computing MP2 correlation energy (WASM)...');
-          mp2Energy = computeMP2EnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis)
-            ?? computeMP2Energy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis);
-        } else {
-          handleProgress('Computing MP2 correlation energy...');
-          mp2Energy = computeMP2Energy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis);
-        }
-        handleStep('mp2', 'done', `${mp2Energy.toFixed(6)} Eh`);
-      }
-      if (runMP3) {
-        if (riData) {
-          log('MP3 is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('mp3', 'start');
-          handleProgress(`Computing MP3 correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            const wasmResult = computeMP3EnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis);
-            if (wasmResult) { mp2Energy = wasmResult.mp2; mp3Energy = wasmResult.mp3; }
-            else {
-              const r = computeMP3Energy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, handleProgress);
-              mp2Energy = r.mp2; mp3Energy = r.mp3;
-            }
-          } else {
-            const r = computeMP3Energy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, handleProgress);
-            mp2Energy = r.mp2; mp3Energy = r.mp3;
-          }
-          handleStep('mp3', 'done', `${mp3Energy?.toFixed(6)} Eh`);
-        }
-      }
-      if (runCCSD) {
-        if (riData) {
-          log('CCSD is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('ccsd', 'start');
-          handleProgress(`Computing CCSD correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            ccsdEnergy = computeCCSDEnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis)
-              ?? computeCCSDEnergy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, ccsdProgress);
-          } else {
-            ccsdEnergy = computeCCSDEnergy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, ccsdProgress);
-          }
-          handleStep('ccsd', 'done', `${ccsdEnergy.toFixed(6)} Eh`);
-        }
-      }
-      if (cisOpts?.runCIS) {
-        handleStep('cis', 'start');
-        const nStates = cisOpts.cisNStates;
-        const isTriplet = cisOpts.excitedTriplet;
-        handleProgress(`Computing CIS ${isTriplet ? 'triplet' : 'singlet'} excited states (${nStates} roots)...`);
-        const cisResult = computeCIS(
-          hf.coefficients, hf.orbitalEnergies, hf.eriStore,
-          numOccupied, mol.numBasis, nStates, isTriplet,
-          mol.primitiveShells, mol.cgtoNormalizationFactors,
-          (msg) => handleProgress(msg),
-        );
-        cisStates = cisResult.states;
-        cisIsTriplet = isTriplet;
-        handleStep('cis', 'done', `${cisStates.length} states`);
-      }
-      moldenText = writeMolden({
-        atoms: mol.atoms, basisSet, coefficients: hf.coefficients,
-        orbitalEnergies: hf.orbitalEnergies, numOccupied, numBasis: mol.numBasis, numMO: hf.numMO,
-      });
-    } else if (hf instanceof ROHF) {
-      orbitalEnergies = Array.from(hf.orbitalEnergies).slice(0, hf.numMO);
-      numOccupied = mol.numAlphaSpins;
-      const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
-      if (runMP2) {
-        if (riData) {
-          log('ROMP2 is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('mp2', 'start');
-          handleProgress(`Computing ROMP2 correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            mp2Energy = computeROMP2EnergyWasm(hf.eriStore.data, hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis)
-              ?? computeROMP2Energy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-                hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-          } else {
-            mp2Energy = computeROMP2Energy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-          }
-          handleStep('mp2', 'done', `${mp2Energy.toFixed(6)} Eh`);
-        }
-      }
-      if (runMP3) {
-        if (riData) {
-          log('MP3 is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('mp3', 'start');
-          handleProgress(`Computing ROMP3 correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            const wasmResult = computeROMP3EnergyWasm(hf.eriStore.data, hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-            if (wasmResult) {
-              mp2Energy = wasmResult.mp2;
-              mp3Energy = wasmResult.mp3;
-            } else {
-              const mp3Result = computeROMP3Energy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-                hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, handleProgress);
-              mp2Energy = mp3Result.mp2;
-              mp3Energy = mp3Result.mp3;
-            }
-          } else {
-            const mp3Result = computeROMP3Energy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, handleProgress);
-            mp2Energy = mp3Result.mp2;
-            mp3Energy = mp3Result.mp3;
-          }
-          handleStep('mp3', 'done', `${mp3Energy?.toFixed(6)} Eh`);
-        }
-      }
-      if (runCCSD) {
-        if (riData) {
-          log('CCSD is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('ccsd', 'start');
-          handleProgress(`Computing ROCCSD correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            ccsdEnergy = computeROCCSDEnergyWasm(hf.eriStore.data, hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis)
-              ?? computeROCCSDEnergy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-                hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, ccsdProgress);
-          } else {
-            ccsdEnergy = computeROCCSDEnergy(hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, ccsdProgress);
-          }
-          handleStep('ccsd', 'done', `${ccsdEnergy.toFixed(6)} Eh`);
-        }
-      }
-      moldenText = writeMolden({
-        atoms: mol.atoms, basisSet, coefficients: hf.coefficients,
-        orbitalEnergies: hf.orbitalEnergies, numOccupied, numBasis: mol.numBasis, numMO: hf.numMO,
-        numOccupiedBeta: mol.numBetaSpins,
-      });
-    } else if (hf instanceof UHF) {
-      orbitalEnergies = Array.from(hf.orbitalEnergiesAlpha).slice(0, hf.numMO);
-      numOccupied = mol.numAlphaSpins;
-      const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
-      if (runMP2) {
-        handleStep('mp2', 'start');
-        if (riData) {
-          handleProgress('Computing RI-UMP2 correlation energy...');
-          mp2Energy = computeRIUMP2Energy(
-            hf.coefficientsAlpha, hf.coefficientsBeta,
-            hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-            riData, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis,
-          );
-        } else if (useWasmPH) {
-          handleProgress('Computing UMP2 correlation energy (WASM)...');
-          mp2Energy = computeUMP2EnergyWasm(hf.eriStore.data, hf.coefficientsAlpha.data, hf.coefficientsBeta.data,
-            hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-            mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis)
-            ?? computeUMP2Energy(hf.coefficientsAlpha, hf.coefficientsBeta,
-              hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-        } else {
-          handleProgress('Computing UMP2 correlation energy...');
-          mp2Energy = computeUMP2Energy(hf.coefficientsAlpha, hf.coefficientsBeta,
-            hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-            hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-        }
-        handleStep('mp2', 'done', `${mp2Energy.toFixed(6)} Eh`);
-      }
-      if (runMP3) {
-        if (riData) {
-          log('MP3 is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('mp3', 'start');
-          handleProgress(`Computing UMP3 correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            const wasmResult = computeUMP3EnergyWasm(hf.eriStore.data, hf.coefficientsAlpha.data, hf.coefficientsBeta.data,
-              hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-              mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
-            if (wasmResult) {
-              mp2Energy = wasmResult.mp2;
-              mp3Energy = wasmResult.mp3;
-            } else {
-              const mp3Result = computeUMP3Energy(hf.coefficientsAlpha, hf.coefficientsBeta,
-                hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-                hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, handleProgress);
-              mp2Energy = mp3Result.mp2;
-              mp3Energy = mp3Result.mp3;
-            }
-          } else {
-            const mp3Result = computeUMP3Energy(hf.coefficientsAlpha, hf.coefficientsBeta,
-              hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, handleProgress);
-            mp2Energy = mp3Result.mp2;
-            mp3Energy = mp3Result.mp3;
-          }
-          handleStep('mp3', 'done', `${mp3Energy?.toFixed(6)} Eh`);
-        }
-      }
-      if (runCCSD) {
-        if (riData) {
-          log('CCSD is not available with RI approximation. Skipped.', 'progress');
-        } else {
-          handleStep('ccsd', 'start');
-          handleProgress(`Computing UCCSD correlation energy${useWasmPH ? ' (WASM)' : ''}...`);
-          if (useWasmPH) {
-            ccsdEnergy = computeUCCSDEnergyWasm(hf.eriStore.data, hf.coefficientsAlpha.data, hf.coefficientsBeta.data,
-              hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-              mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis)
-              ?? computeUCCSDEnergy(hf.coefficientsAlpha, hf.coefficientsBeta,
-                hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-                hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, ccsdProgress);
-          } else {
-            ccsdEnergy = computeUCCSDEnergy(hf.coefficientsAlpha, hf.coefficientsBeta,
-              hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
-              hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis, ccsdProgress);
-          }
-          handleStep('ccsd', 'done', `${ccsdEnergy.toFixed(6)} Eh`);
-        }
-      }
-      moldenText = writeMolden({
-        atoms: mol.atoms, basisSet, coefficients: hf.coefficientsAlpha,
-        orbitalEnergies: hf.orbitalEnergiesAlpha, numOccupied, numBasis: mol.numBasis, numMO: hf.numMO,
-        coefficientsBeta: hf.coefficientsBeta,
-        orbitalEnergiesBeta: hf.orbitalEnergiesBeta,
-        numOccupiedBeta: mol.numBetaSpins,
-      });
-    }
-
-    // Density matrix
-    let densityMatrix: number[] | undefined;
-    let densityMatrixAlpha: number[] | undefined;
-    let densityMatrixBeta: number[] | undefined;
-    if (hf instanceof RHF) {
-      densityMatrix = Array.from(hf.density.data);
-    } else if (hf instanceof ROHF) {
-      densityMatrix = Array.from(hf.density.data);
-      densityMatrixAlpha = Array.from(hf.densityAlphaMatrix.data);
-      densityMatrixBeta = Array.from(hf.densityBetaMatrix.data);
-    } else if (hf instanceof UHF) {
-      densityMatrix = Array.from(hf.density.data);
-      densityMatrixAlpha = Array.from(hf.densityAlphaMatrix.data);
-      densityMatrixBeta = Array.from(hf.densityBetaMatrix.data);
-    }
-
-    // New analysis properties
-    handleStep('properties', 'start');
-    let s2: { exact: number; computed: number } | undefined;
-    let lowdinCharges: number[] = [];
-    let bondOrders: { i: number; j: number; order: number }[] = [];
-    let energyComponents: { oneElectron: number; twoElectron: number; kinetic: number; nuclearAttraction: number } | undefined;
-
-    if (hf instanceof RHF) {
-      lowdinCharges = Array.from(computeLowdinCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange));
-      const n = mol.numBasis;
-      const Phalf = new Matrix(n, n);
-      for (let k = 0; k < n * n; k++) Phalf.data[k] = hf.density.data[k] * 0.5;
-      bondOrders = computeWibergBondOrder(Phalf, Phalf, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      energyComponents = computeEnergyComponents(
-        hf.density, Phalf, Phalf,
-        hf.coreHamiltonian, hf.kinetic, hf.fock, hf.fock,
-      );
-    } else if (hf instanceof ROHF) {
-      lowdinCharges = Array.from(computeLowdinCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange));
-      bondOrders = computeWibergBondOrder(hf.densityAlphaMatrix, hf.densityBetaMatrix, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      energyComponents = computeEnergyComponents(
-        hf.density, hf.densityAlphaMatrix, hf.densityBetaMatrix,
-        hf.coreHamiltonian, hf.kinetic, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-      );
-    } else if (hf instanceof UHF) {
-      lowdinCharges = Array.from(computeLowdinCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange));
-      s2 = computeS2(hf.densityAlphaMatrix, hf.densityBetaMatrix, hf.overlap, mol.numAlphaSpins, mol.numBetaSpins);
-      bondOrders = computeWibergBondOrder(hf.densityAlphaMatrix, hf.densityBetaMatrix, hf.overlap, mol.atoms, mol.atomToBasisRange);
-      energyComponents = computeEnergyComponents(
-        hf.density, hf.densityAlphaMatrix, hf.densityBetaMatrix,
-        hf.coreHamiltonian, hf.kinetic, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-      );
-    }
-
-    // UHF/ROHF beta orbital data
-    let orbitalEnergiesBeta: number[] | undefined;
-    let numOccupiedBeta: number | undefined;
-    if (hf instanceof UHF) {
-      orbitalEnergiesBeta = Array.from(hf.orbitalEnergiesBeta).slice(0, hf.numMO);
-      numOccupiedBeta = mol.numBetaSpins;
-    } else if (hf instanceof ROHF) {
-      numOccupiedBeta = mol.numBetaSpins;
-    }
-
-    handleStep('properties', 'done');
-
-    return {
-      type: 'result',
-      method,
-      totalEnergy,
-      nuclearRepulsion: hf.nuclearRepulsion,
-      gridElectrons: hf.gridElectrons,
-      gridPoints: hf.grid?.length,
-      orbitalEnergies,
-      mullikenCharges,
-      dipole,
-      numOccupied,
-      numBasis: mol.numBasis,
-      densityMatrix,
-      densityMatrixAlpha,
-      densityMatrixBeta,
-      mp2Energy,
-      mp3Energy,
-      ccsdEnergy,
-      moldenText,
-      orbitalEnergiesBeta,
-      numOccupiedBeta,
-      s2,
-      lowdinCharges,
-      bondOrders,
-      energyComponents,
-      cisStates,
-      excitedTriplet: cisIsTriplet,
-    };
   }
 
   function showResultsFromData(

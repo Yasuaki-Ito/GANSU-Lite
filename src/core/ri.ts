@@ -8,7 +8,8 @@ import type { Atom, PrimitiveShell } from './types';
 import { ANGULAR_MOMENTUMS, shellTypeToNumBasis, shellNameToType } from './constants';
 import { primitiveNorm } from './integrals1e';
 import { boysAll } from './boys';
-import { osVRR, hrrEval } from './integrals2e';
+import { osVRR, hrrEval, eri1DIndex } from './integrals2e';
+import { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
 // jacobiEigenAsync no longer needed — using Cholesky decomposition instead
 import { BasisSet, ContractedGauss, ElementBasisSet } from './basisSet';
@@ -605,6 +606,32 @@ export class RIData {
     }
 
     return J;
+  }
+
+  /** The fitted 4-center integrals (μν|λσ) = Σ_P B_P^{μν} B_P^{λσ}, for methods that read them all. */
+  toStoredERI(): ERIStored {
+    const N = this.nbasis, naux = this.naux, B = this.bMatrix;
+    const nPair = N * (N + 1) / 2;
+    const b = new Float64Array(nPair * naux); // pair index first, so the sum over P is contiguous
+    const pairs: [number, number][] = [];
+    for (let i = 0; i < N; i++) {
+      for (let j = i; j < N; j++) {
+        const off = pairs.length * naux;
+        for (let P = 0; P < naux; P++) b[off + P] = B[(P * N + i) * N + j];
+        pairs.push([i, j]);
+      }
+    }
+    const data = new Float64Array(nPair * (nPair + 1) / 2);
+    for (let p = 0; p < nPair; p++) {
+      const [i, j] = pairs[p], offP = p * naux;
+      for (let q = p; q < nPair; q++) {
+        const offQ = q * naux;
+        let sum = 0;
+        for (let P = 0; P < naux; P++) sum += b[offP + P] * b[offQ + P];
+        data[eri1DIndex(i, j, pairs[q][0], pairs[q][1], N)] = sum;
+      }
+    }
+    return new ERIStored(data, N);
   }
 
   /** Check if RI WASM acceleration is available */

@@ -23,6 +23,7 @@ import { computeSOADDensity } from './initialGuess';
 import { writeMolden } from './moldenWriter';
 import { Matrix } from '../linalg/matrix';
 import { RIData, generateAutoAuxBasis } from './ri';
+import { computeRIMP2Energy, computeRIUMP2Energy } from './riMP2';
 import { atomicNumberToElementName } from './constants';
 import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from './eriWasm';
 import type { EriBackend } from './hf';
@@ -59,6 +60,8 @@ export interface WorkerRequest {
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
   dftConfig?: DFTConfig;
+  /** Density fitting chosen by the user. Without auxGBS an auxiliary basis is generated. */
+  ri?: { auxGBS?: string; auxName?: string };
 }
 
 export interface WorkerProgress {
@@ -148,9 +151,47 @@ function ccsdDetailFromMsg(msg: string): string {
   return msg.replace(/^(U?R?O?CCSD:\s*)/i, '');
 }
 
+/** Build the density-fitting data, reporting the three stages as steps. */
+async function setupRI(
+  ri: NonNullable<WorkerRequest['ri']>, mol: Molecular, basisSet: BasisSet, post: (msg: WorkerResponse) => void,
+): Promise<RIData> {
+  const progress = (message: string) => post({ type: 'progress', message });
+  let auxBasis: BasisSet;
+  if (ri.auxGBS) {
+    auxBasis = BasisSet.fromGBS(ri.auxGBS);
+    progress(`RI: using optimized auxiliary basis (${ri.auxName ?? 'user'})`);
+  } else {
+    auxBasis = generateAutoAuxBasis(basisSet, mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)));
+    progress('RI: using auto-generated auxiliary basis (product basis)');
+  }
+
+  let phase: 'ri-2c' | 'ri-3c' | 'ri-b' = 'ri-2c';
+  const next = (id: typeof phase) => {
+    post({ type: 'step', id: phase, status: 'done' });
+    post({ type: 'step', id, status: 'start' });
+    phase = id;
+  };
+  post({ type: 'step', id: phase, status: 'start' });
+  const riData = await RIData.build(
+    mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis, mol.atoms, auxBasis,
+    (msg) => {
+      progress(msg);
+      if (phase === 'ri-2c' && msg.includes('3-center')) next('ri-3c');
+      else if (phase === 'ri-3c' && msg.includes('B matrix')) next('ri-b');
+      const detail = phase === 'ri-2c'
+        ? (msg.includes('2-center') ? '(P|Q)' : msg.includes('Cholesky') ? 'Cholesky' : undefined)
+        : phase === 'ri-3c' ? msg.match(/\d+%/)?.[0] : undefined;
+      if (detail) post({ type: 'step', id: phase, status: 'update', detail });
+    },
+  );
+  post({ type: 'step', id: phase, status: 'done' });
+  progress(`RI: ${riData.naux} auxiliary basis functions`);
+  return riData;
+}
+
 /** Run a request; everything, the result or an error included, is reported through post. */
 export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerResponse) => void): Promise<void> {
-  const { xyzText, basisGBS, basisPurity, method, charge, multiplicity, runMP2, runMP3, runCCSD, runCIS, runADC2, excitedTriplet, cisNStates, fullCasida, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, calibration, baseUrl, scfAccelMethod, scfAccelParams, dftConfig } = request;
+  const { xyzText, basisGBS, basisPurity, method, charge, multiplicity, runMP2, runMP3, runCCSD, runCIS, runADC2, excitedTriplet, cisNStates, fullCasida, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, calibration, baseUrl, scfAccelMethod, scfAccelParams, dftConfig, ri } = request;
 
   // Inject calibration data (Worker has no localStorage)
   if (calibration) setCalibration(calibration);
@@ -183,6 +224,10 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     const fockBackend = activeBackend === 'wasm-simd' ? 'WASM SIMD' : activeBackend === 'wasm' ? 'WASM' : 'JS';
     post({ type: 'progress', message: `Config: ${fockBackend}, convergence 1e-8` });
 
+    if (ri && (runMP3 || runCCSD || (runMP2 && method === 'ROHF'))) {
+      throw new Error(`${runCCSD ? 'CCSD' : runMP3 ? 'MP3' : 'ROMP2'} is not available with the RI approximation.`);
+    }
+
     const hf = buildHF(mol, method, dftConfig);
     if (dftConfig) {
       post({ type: 'progress', message: `DFT: ${dftConfig.functional}, grid=${dftConfig.gridLevel ?? 'medium'}, ${hf.grid?.length ?? 0} grid points` });
@@ -191,7 +236,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     // Auto RI-J for pure DFT (no HF exchange): skip expensive full ERI computation
     // (TDDFT transforms the 4-center ERIs, so it needs them stored)
     const isPureDFT = hf.xcFunctional && hf.xcFunctional.exactExchangeFraction === 0;
-    if (isPureDFT && !runCIS) {
+    if (isPureDFT && !runCIS && !ri) {
       post({ type: 'progress', message: 'Building RI-J auxiliary basis (auto)...' });
       const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
       const auxBasis = generateAutoAuxBasis(basisSet, elementNames);
@@ -205,6 +250,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     }
 
     post({ type: 'step', id: 'setup', status: 'done', detail: `${atoms.length} atoms, ${basisDesc} basis` });
+
+    const riData = ri ? await setupRI(ri, mol, basisSet, post) : undefined;
+    if (riData) (hf as RHF | UHF | ROHF).setRIData(riData);
 
     if (initialGuess === 'sad') {
       post({ type: 'progress', message: 'Computing SAD initial density...' });
@@ -258,8 +306,10 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
 
       if (runMP2) {
         post({ type: 'step', id: 'mp2', status: 'start' });
-        post({ type: 'progress', message: `Computing MP2 correlation energy${useWasmPH ? ' (WASM)' : ''}...` });
-        if (useWasmPH) {
+        post({ type: 'progress', message: `Computing ${riData ? 'RI-' : ''}MP2 correlation energy${useWasmPH && !riData ? ' (WASM)' : ''}...` });
+        if (riData) {
+          mp2Energy = computeRIMP2Energy(hf.coefficients, hf.orbitalEnergies, riData, numOccupied, mol.numBasis);
+        } else if (useWasmPH) {
           mp2Energy = computeMP2EnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis)
             ?? computeMP2Energy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis);
         } else {
@@ -309,6 +359,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         post({ type: 'step', id: 'ccsd', status: 'done', detail: `${ccsdEnergy.toFixed(6)} Eh` });
       }
 
+      // CIS, TDDFT and ADC(2) read 4-center integrals; with RI, use the fitted ones
+      const excitedERI = riData && (runCIS || runADC2) ? riData.toStoredERI() : hf.eriStore;
+
       if (runCIS) {
         post({ type: 'step', id: 'cis', status: 'start' });
         const nStates = cisNStates ?? 5;
@@ -320,7 +373,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           const hfFrac = xcFn.exactExchangeFraction;
           const rsBeta = xcFn.rangeSeparation?.beta ?? 0;
           const tddftResult = computeTDDFT(
-            hf.coefficients, hf.orbitalEnergies, hf.eriStore,
+            hf.coefficients, hf.orbitalEnergies, excitedERI,
             (hf as unknown as { _eriLR?: typeof hf.eriStore })._eriLR ?? null,
             xcFn, hf.grid,
             mol.primitiveShells, mol.cgtoNormalizationFactors,
@@ -342,7 +395,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           // Standard CIS (HF reference)
           post({ type: 'progress', message: `Computing CIS ${cisIsTriplet ? 'triplet' : 'singlet'} excited states (${nStates} roots)...` });
           const cisResult = computeCIS(
-            hf.coefficients, hf.orbitalEnergies, hf.eriStore,
+            hf.coefficients, hf.orbitalEnergies, excitedERI,
             numOccupied, mol.numBasis, nStates, cisIsTriplet,
             mol.primitiveShells, mol.cgtoNormalizationFactors,
             (msg) => post({ type: 'progress', message: msg }),
@@ -360,7 +413,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         post({ type: 'progress', message: `Computing ADC(2) ${adc2Triplet ? 'triplet' : 'singlet'} excited states (${nStates} roots)...` });
         try {
           const adc2Result = computeADC2(
-            hf.coefficients, hf.orbitalEnergies, hf.eriStore,
+            hf.coefficients, hf.orbitalEnergies, excitedERI,
             numOccupied, mol.numBasis, nStates,
             mol.primitiveShells, mol.cgtoNormalizationFactors,
             (msg) => post({ type: 'progress', message: msg }),
@@ -385,6 +438,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         const isDFTGrad = !!(hf.xcFunctional && hf.grid);
         const isRSHGrad = !!hf.xcFunctional?.rangeSeparation;
         post({ type: 'progress', message: `Computing nuclear gradient${isDFTGrad ? ' (KS analytic)' : ''}...` });
+        if (riData) {
+          post({ type: 'progress', message: 'Note: the gradient uses exact 4-center integral derivatives with the RI density.' });
+        }
         if (isRSHGrad) {
           post({ type: 'progress', message: 'Note: range-separated long-range exchange gradient is not yet implemented; force may have small inaccuracy.' });
         }
@@ -402,6 +458,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
 
       if (runHessian) {
         post({ type: 'step', id: 'hessian', status: 'start' });
+        if (riData) {
+          post({ type: 'progress', message: 'Note: the Hessian is computed without RI.' });
+        }
         const refCoords = new Float64Array(3 * mol.atoms.length);
         for (let i = 0; i < mol.atoms.length; i++) {
           refCoords[3*i] = mol.atoms[i].coordinate.x;
@@ -515,8 +574,12 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
 
       if (runMP2) {
         post({ type: 'step', id: 'mp2', status: 'start' });
-        post({ type: 'progress', message: `Computing UMP2 correlation energy${useWasmPH ? ' (WASM)' : ''}...` });
-        if (useWasmPH) {
+        post({ type: 'progress', message: `Computing ${riData ? 'RI-' : ''}UMP2 correlation energy${useWasmPH && !riData ? ' (WASM)' : ''}...` });
+        if (riData) {
+          mp2Energy = computeRIUMP2Energy(hf.coefficientsAlpha, hf.coefficientsBeta,
+            hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
+            riData, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis);
+        } else if (useWasmPH) {
           mp2Energy = computeUMP2EnergyWasm(hf.eriStore.data, hf.coefficientsAlpha.data, hf.coefficientsBeta.data,
             hf.orbitalEnergiesAlpha, hf.orbitalEnergiesBeta,
             mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis)
