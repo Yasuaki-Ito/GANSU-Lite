@@ -26,7 +26,7 @@ use crate::simd_utils;
 ///   naux: number of auxiliary basis functions
 ///
 /// Returns: Vec<f64> with layout [naux_effective, B_matrix...]
-///   First element is naux_effective (after Cholesky dropping).
+///   First element is naux_effective (the rank of the auxiliary metric).
 ///   Remaining naux_effective * nbasis * nbasis elements are the B matrix.
 pub fn compute_ri_setup(
     primary_shells: &[PrimShell],
@@ -42,33 +42,14 @@ pub fn compute_ri_setup(
     // 1. 2-center integrals (P|Q)
     let vpq = compute_2c_integrals(&aux_groups, aux_norm, naux);
 
-    // 2. Cholesky decomposition with threshold dropping
-    let chol_thresh = 1e-8;
-    let (l_mat, aux_valid, n_dropped) = cholesky_with_drop(&vpq, naux, chol_thresh);
-    let _ = n_dropped; // info only
-
-    // 3. 3-center integrals (μν|P)
+    // 2. 3-center integrals (μν|P)
     let three = compute_3c_integrals(&primary_groups, primary_norm, nbasis, &aux_groups, aux_norm, naux);
 
-    // 4. B = L^{-1} * three (forward substitution)
-    let nn = nbasis * nbasis;
-    let mut b = vec![0.0f64; naux * nn];
-    for k in 0..nn {
-        for i in 0..naux {
-            if aux_valid[i] == 0 { continue; }
-            let mut sum = three[i * nn + k];
-            for j in 0..i {
-                if aux_valid[j] == 0 { continue; }
-                sum -= l_mat[i * naux + j] * b[j * nn + k];
-            }
-            b[i * nn + k] = sum / l_mat[i * naux + i];
-        }
-    }
+    // 3. B = L^{-1} * three, keeping only linearly independent auxiliary functions
+    let (rank, b) = fit_b(&vpq, &three, naux, nbasis);
 
-    // Pack result: [naux as f64, B...]
-    // We keep the full naux dimension (dropped rows are zero in B).
-    let mut result = Vec::with_capacity(1 + naux * nn);
-    result.push(naux as f64);
+    let mut result = Vec::with_capacity(1 + b.len());
+    result.push(rank as f64);
     result.extend_from_slice(&b);
     result
 }
@@ -179,39 +160,75 @@ fn compute_2c_shell_pair(
     }
 }
 
-/// Cholesky decomposition with threshold dropping.
-/// Returns (L matrix, valid flags, number dropped).
-fn cholesky_with_drop(vpq: &[f64], naux: usize, thresh: f64) -> (Vec<f64>, Vec<u8>, usize) {
-    let mut l = vec![0.0f64; naux * naux];
-    let mut valid = vec![0u8; naux];
-    let mut n_dropped = 0usize;
+/// Smallest residual norm (relative to 1) an auxiliary function may have to be kept.
+/// Below this the integrals' own rounding error would be amplified in B.
+const FIT_THRESH: f64 = 1e-7;
 
-    for i in 0..naux {
-        for j in 0..i {
-            if valid[j] == 0 { continue; }
-            let mut sum = vpq[i * naux + j];
-            for k in 0..j {
-                if valid[k] == 0 { continue; }
-                sum -= l[i * naux + k] * l[j * naux + k];
-            }
-            l[i * naux + j] = sum / l[j * naux + j];
+/// Pivoted Cholesky of the metric, scaled to unit diagonal, then forward substitution.
+/// Picks the most independent function first and stops once the rest is dependent, so a
+/// near-singular metric stays harmless. Returns (rank, B as [rank * nbasis * nbasis]).
+fn fit_b(vpq: &[f64], three: &[f64], naux: usize, nbasis: usize) -> (usize, Vec<f64>) {
+    let scale: Vec<f64> = (0..naux).map(|i| 1.0 / vpq[i * naux + i].sqrt()).collect();
+    let mut l = vec![0.0f64; naux * naux]; // row = auxiliary function, column = pivot step
+    let mut resid = vec![1.0f64; naux];
+    let mut used = vec![false; naux];
+    let mut piv: Vec<usize> = Vec::with_capacity(naux);
+    let mut row_p = vec![0.0f64; naux];
+
+    for m in 0..naux {
+        let mut p = usize::MAX;
+        for i in 0..naux {
+            if !used[i] && (p == usize::MAX || resid[i] > resid[p]) { p = i; }
         }
-        let mut diag = vpq[i * naux + i];
-        for k in 0..i {
-            if valid[k] == 0 { continue; }
-            diag -= l[i * naux + k] * l[i * naux + k];
-        }
-        if diag < thresh {
-            l[i * naux + i] = 0.0;
-            for j in 0..i { l[i * naux + j] = 0.0; }
-            n_dropped += 1;
-        } else {
-            l[i * naux + i] = diag.sqrt();
-            valid[i] = 1;
+        if !(resid[p] > FIT_THRESH) { break; }
+        used[p] = true;
+        piv.push(p);
+        let d = resid[p].sqrt();
+        l[p * naux + m] = d;
+        row_p[..m].copy_from_slice(&l[p * naux..p * naux + m]);
+        for i in 0..naux {
+            if used[i] { continue; }
+            let row = &mut l[i * naux..i * naux + m + 1];
+            let mut sum = vpq[i * naux + p] * scale[i] * scale[p];
+            for (a, b) in row[..m].iter().zip(&row_p[..m]) { sum -= a * b; }
+            let v = sum / d;
+            row[m] = v;
+            resid[i] -= v * v;
         }
     }
 
-    (l, valid, n_dropped)
+    // Forward substitution over the unique pairs, in blocks that stay in cache
+    let rank = piv.len();
+    let nn = nbasis * nbasis;
+    let mut pairs = Vec::with_capacity(nbasis * (nbasis + 1) / 2);
+    for mu in 0..nbasis {
+        for nu in mu..nbasis { pairs.push((mu, nu)); }
+    }
+    const BLOCK: usize = 128;
+    let mut b = vec![0.0f64; rank * nn];
+    let mut x = vec![0.0f64; rank * BLOCK];
+    for chunk in pairs.chunks(BLOCK) {
+        let w = chunk.len();
+        for m in 0..rank {
+            let p = piv[m];
+            let (done, rest) = x.split_at_mut(m * BLOCK);
+            let cur = &mut rest[..w];
+            for (c, &(mu, nu)) in cur.iter_mut().zip(chunk) {
+                *c = three[p * nn + mu * nbasis + nu] * scale[p];
+            }
+            for k in 0..m {
+                let f = l[p * naux + k];
+                for (c, y) in cur.iter_mut().zip(&done[k * BLOCK..k * BLOCK + w]) { *c -= f * y; }
+            }
+            let inv = 1.0 / l[p * naux + m];
+            for (c, &(mu, nu)) in cur.iter_mut().zip(chunk) {
+                *c *= inv;
+                b[m * nn + mu * nbasis + nu] = *c;
+                b[m * nn + nu * nbasis + mu] = *c;
+            }
+        }
+    }
+    (rank, b)
 }
 
 /// 3-center Coulomb integrals: (μν|P)

@@ -13,7 +13,7 @@ import { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
 // jacobiEigenAsync no longer needed — using Cholesky decomposition instead
 import { BasisSet, ContractedGauss, ElementBasisSet } from './basisSet';
-import { atomicNumberToElementName } from './constants';
+import { atomicNumberToElementName, ELEMENT_NAME_TO_ATOMIC_NUMBER } from './constants';
 import {
   isRIWasmAvailable,
   computeRISetupWasm,
@@ -23,82 +23,59 @@ import {
 } from './eriWasm';
 
 // ---------------------------------------------------------------------------
-// Auto auxiliary basis generation (product basis)
+// Auto auxiliary basis generation
 // ---------------------------------------------------------------------------
+
+/** Largest ratio between neighbouring exponents of the generated auxiliary basis. */
+const AUX_RATIO = 2.5;
 
 /**
  * Generate an auxiliary basis set automatically from a primary basis set.
- * For each element, pairs of primitive exponents (α_i, l_a) and (α_j, l_b)
- * produce auxiliary functions with exponent α_i + α_j and angular momenta
- * |l_a - l_b| to l_a + l_b.  Each auxiliary function is uncontracted (single
- * primitive with coefficient 1.0).  Near-duplicate exponents within the same
- * angular momentum are merged.
+ * The product of two primitives (α_i, l_a) and (α_j, l_b) has exponent α_i + α_j
+ * and angular momenta |l_a - l_b| to l_a + l_b.  For each angular momentum, up to
+ * one above the element's highest (g if d shells are occupied), the range of these
+ * exponents is covered by an even-tempered series of uncontracted functions.  The range must be covered
+ * without gaps: core densities are otherwise fitted badly.
  */
 export function generateAutoAuxBasis(primaryBasis: BasisSet, elementNames: string[]): BasisSet {
-  const SHELL_NAMES = ['S', 'P', 'D', 'F', 'G', 'H', 'I'];
+  const SHELL_NAMES = ['S', 'P', 'D', 'F', 'G'];
   const auxBasis = new BasisSet();
 
   for (const elem of new Set(elementNames)) {
-    const ebs = primaryBasis.get(elem);
-
-    // Collect all (exponent, shellType) pairs across primitives
-    const primInfo: { exp: number; l: number }[] = [];
-    for (const cg of ebs.contractedGausses) {
+    const prims: { exp: number; l: number }[] = [];
+    for (const cg of primaryBasis.get(elem).contractedGausses) {
       const l = shellNameToType(cg.type);
-      for (const p of cg.primitives) {
-        primInfo.push({ exp: p.exponent, l });
-      }
+      for (const p of cg.primitives) prims.push({ exp: p.exponent, l });
     }
 
-    // Generate product exponents for each target angular momentum
-    // Cap aux angular momentum at primary l_max + 1
-    const primaryLmax = primInfo.reduce((mx, p) => Math.max(mx, p.l), 0);
-    const auxLmax = Math.min(primaryLmax + 1, SHELL_NAMES.length - 1);
-    const auxExponents = new Map<number, number[]>();
-
-    for (let i = 0; i < primInfo.length; i++) {
-      for (let j = i; j < primInfo.length; j++) {
-        const gamma = primInfo[i].exp + primInfo[j].exp;
-        const lMin = Math.abs(primInfo[i].l - primInfo[j].l);
-        // +1 accounts for angular momentum from displacement between centers
-        const lMax = Math.min(primInfo[i].l + primInfo[j].l + 1, auxLmax);
-        for (let l = lMin; l <= lMax; l++) {
-          let arr = auxExponents.get(l);
-          if (!arr) { arr = []; auxExponents.set(l, arr); }
-          arr.push(gamma);
+    const lMaxPrimary = Math.max(...prims.map(p => p.l));
+    // From Sc on, products of two occupied d shells need l = 4
+    const lProducts = (ELEMENT_NAME_TO_ATOMIC_NUMBER[elem] ?? 0) > 20 ? 4 : 0;
+    const lMaxAux = Math.min(Math.max(lMaxPrimary + 1, lProducts), SHELL_NAMES.length - 1);
+    const ranges = Array.from({ length: lMaxAux + 1 }, () => ({ min: Infinity, max: 0 }));
+    for (let i = 0; i < prims.length; i++) {
+      for (let j = i; j < prims.length; j++) {
+        const exp = prims[i].exp + prims[j].exp;
+        // s-only elements (H, He) still need p functions, for products with their neighbours
+        const lHigh = lMaxPrimary === 0 ? 1 : Math.min(prims[i].l + prims[j].l, lMaxAux);
+        for (let l = Math.abs(prims[i].l - prims[j].l); l <= lHigh; l++) {
+          ranges[l].min = Math.min(ranges[l].min, exp);
+          ranges[l].max = Math.max(ranges[l].max, exp);
         }
       }
     }
 
-    // Deduplicate: keep exponents spaced by at least factor of 3, cap per l
-    const MAX_PER_L = 5;
     const auxEbs = new ElementBasisSet();
     auxEbs.elementName = elem;
-
-    for (const [l, exps] of auxExponents) {
-      exps.sort((a, b) => b - a); // descending
-      const unique: number[] = [];
-      for (const e of exps) {
-        if (unique.length === 0 || e < unique[unique.length - 1] * 0.33) {
-          unique.push(e);
-        }
-      }
-      // If still too many, subsample evenly in log-space
-      let selected = unique;
-      if (selected.length > MAX_PER_L) {
-        const step = (selected.length - 1) / (MAX_PER_L - 1);
-        selected = [];
-        for (let k = 0; k < MAX_PER_L; k++) {
-          selected.push(unique[Math.round(k * step)]);
-        }
-      }
-      for (const exp of selected) {
+    ranges.forEach(({ min, max }, l) => {
+      if (max === 0) return;
+      const steps = Math.ceil(Math.log(max / min) / Math.log(AUX_RATIO) - 1e-9);
+      for (let k = 0; k <= steps; k++) {
         const cg = new ContractedGauss(SHELL_NAMES[l]);
-        cg.addPrimitive(exp, 1.0);
+        cg.addPrimitive(steps > 0 ? max * (min / max) ** (k / steps) : max, 1.0);
         auxEbs.addContractedGauss(cg);
       }
-    }
-
+    });
     auxBasis.add(auxEbs);
   }
 
@@ -433,6 +410,73 @@ function compute3CShellTriple(
 }
 
 // ---------------------------------------------------------------------------
+// Fitting: B = L^{-1} (P|μν) with (P|Q) = L L^T
+// ---------------------------------------------------------------------------
+
+/** Smallest residual norm (relative to 1) an auxiliary function may have to be kept.
+ *  Below this the integrals' own rounding error would be amplified in B. */
+const FIT_THRESH = 1e-7;
+
+/** Pivoted Cholesky of the metric, scaled to unit diagonal, then forward substitution.
+ *  Same as fit_b in wasm-eri/src/ri.rs. */
+function fitB(
+  V: ArrayLike<number>, three: Float64Array, naux: number, nbasis: number,
+): { rank: number; B: Float64Array } {
+  const scale = new Float64Array(naux);
+  for (let i = 0; i < naux; i++) scale[i] = 1 / Math.sqrt(V[i * naux + i]);
+  const L = new Float64Array(naux * naux); // row = auxiliary function, column = pivot step
+  const resid = new Float64Array(naux).fill(1);
+  const used = new Uint8Array(naux);
+  const piv: number[] = [];
+
+  for (let m = 0; m < naux; m++) {
+    let p = -1;
+    for (let i = 0; i < naux; i++) if (!used[i] && (p < 0 || resid[i] > resid[p])) p = i;
+    if (!(resid[p] > FIT_THRESH)) break;
+    used[p] = 1;
+    piv.push(p);
+    const d = Math.sqrt(resid[p]), offP = p * naux;
+    L[offP + m] = d;
+    for (let i = 0; i < naux; i++) {
+      if (used[i]) continue;
+      const offI = i * naux;
+      let sum = V[offI + p] * scale[i] * scale[p];
+      for (let k = 0; k < m; k++) sum -= L[offI + k] * L[offP + k];
+      const v = sum / d;
+      L[offI + m] = v;
+      resid[i] -= v * v;
+    }
+  }
+
+  // Forward substitution over the unique pairs, in blocks that stay in cache
+  const rank = piv.length, NN = nbasis * nbasis, BLOCK = 128;
+  const pairs: number[] = [], mirror: number[] = [];
+  for (let mu = 0; mu < nbasis; mu++) {
+    for (let nu = mu; nu < nbasis; nu++) { pairs.push(mu * nbasis + nu); mirror.push(nu * nbasis + mu); }
+  }
+  const B = new Float64Array(rank * NN);
+  const x = new Float64Array(rank * BLOCK);
+  for (let start = 0; start < pairs.length; start += BLOCK) {
+    const w = Math.min(BLOCK, pairs.length - start);
+    for (let m = 0; m < rank; m++) {
+      const p = piv[m], cur = m * BLOCK;
+      for (let q = 0; q < w; q++) x[cur + q] = three[p * NN + pairs[start + q]] * scale[p];
+      for (let k = 0; k < m; k++) {
+        const f = L[p * naux + k], off = k * BLOCK;
+        for (let q = 0; q < w; q++) x[cur + q] -= f * x[off + q];
+      }
+      const inv = 1 / L[p * naux + m];
+      for (let q = 0; q < w; q++) {
+        const v = x[cur + q] *= inv;
+        B[m * NN + pairs[start + q]] = v;
+        B[m * NN + mirror[start + q]] = v;
+      }
+    }
+  }
+  return { rank, B };
+}
+
+// ---------------------------------------------------------------------------
 // RIData: precomputed B matrix and Fock build methods
 // ---------------------------------------------------------------------------
 
@@ -492,47 +536,7 @@ export class RIData {
     const Vpq = await compute2CenterIntegrals(auxGroups, auxNorm, naux);
     await yieldToUI();
 
-    // 2. Cholesky decomposition: V = L * L^T
-    //    Drop near-linearly-dependent aux functions (small diagonal → zero row)
-    onProgress?.('Cholesky decomposition of (P|Q)...');
-    const CHOL_THRESH = 1e-8;
-    const L = new Float64Array(naux * naux);
-    const auxValid = new Uint8Array(naux); // 1 = kept, 0 = dropped
-    let nDropped = 0;
-    for (let i = 0; i < naux; i++) {
-      // Off-diagonal: L[i,j] for j < i
-      for (let j = 0; j < i; j++) {
-        if (!auxValid[j]) continue; // skip dropped columns
-        let sum = Vpq.get(i, j);
-        for (let k = 0; k < j; k++) {
-          if (!auxValid[k]) continue;
-          sum -= L[i * naux + k] * L[j * naux + k];
-        }
-        L[i * naux + j] = sum / L[j * naux + j];
-      }
-      // Diagonal: L[i,i]
-      let diag = Vpq.get(i, i);
-      for (let k = 0; k < i; k++) {
-        if (!auxValid[k]) continue;
-        diag -= L[i * naux + k] * L[i * naux + k];
-      }
-      if (diag < CHOL_THRESH) {
-        // Near-singular: drop this auxiliary function
-        L[i * naux + i] = 0;
-        // Zero out off-diagonal elements of this row
-        for (let j = 0; j < i; j++) L[i * naux + j] = 0;
-        nDropped++;
-      } else {
-        L[i * naux + i] = Math.sqrt(diag);
-        auxValid[i] = 1;
-      }
-    }
-    if (nDropped > 0) {
-      onProgress?.(`Dropped ${nDropped}/${naux} near-dependent aux functions`);
-    }
-    await yieldToUI();
-
-    // 3. 3-center integrals (μν|Q) — yield between shell groups
+    // 2. 3-center integrals (μν|Q) — yield between shell groups
     onProgress?.('Computing 3-center integrals (μν|P)...');
     const three = new Float64Array(naux * nbasis * nbasis);
     let shellCount = 0;
@@ -554,28 +558,13 @@ export class RIData {
     }
     await yieldToUI();
 
-    // 4. B = L^{-1} * three  (forward substitution for each μν pair)
-    //    B_P^{μν} = [L^{-1} * three]_{P,μν}
-    //    so that Σ_P B_P^{μν} B_P^{λσ} = threeᵀ V^{-1} three
+    // 3. B = L^{-1} * three, keeping only linearly independent auxiliary functions
     onProgress?.('Building B matrix (L^{-1} × three)...');
-    const NN = nbasis * nbasis;
-    const B = new Float64Array(naux * NN);
-    // Forward substitution: for each column k of three, solve L * x = three[:,k]
-    // Skip dropped auxiliary functions (auxValid[i] === 0)
-    for (let k = 0; k < NN; k++) {
-      for (let i = 0; i < naux; i++) {
-        if (!auxValid[i]) continue; // dropped — B row stays zero
-        let sum = three[i * NN + k];
-        for (let j = 0; j < i; j++) {
-          if (!auxValid[j]) continue;
-          sum -= L[i * naux + j] * B[j * NN + k];
-        }
-        B[i * NN + k] = sum / L[i * naux + i];
-      }
-    }
+    const { rank, B } = fitB(Vpq.data, three, naux, nbasis);
+    if (rank < naux) onProgress?.(`Dropped ${naux - rank}/${naux} near-dependent aux functions`);
     await yieldToUI();
 
-    return new RIData(B, naux, nbasis);
+    return new RIData(B, rank, nbasis);
   }
 
   /** Coulomb matrix: J[μν] = Σ_P B_P^{μν} * d_P

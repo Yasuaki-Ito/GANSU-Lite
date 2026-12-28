@@ -162,7 +162,7 @@ async function setupRI(
     progress(`RI: using optimized auxiliary basis (${ri.auxName ?? 'user'})`);
   } else {
     auxBasis = generateAutoAuxBasis(basisSet, mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)));
-    progress('RI: using auto-generated auxiliary basis (product basis)');
+    progress('RI: using auto-generated auxiliary basis (even-tempered)');
   }
 
   let phase: 'ri-2c' | 'ri-3c' | 'ri-b' = 'ri-2c';
@@ -179,7 +179,7 @@ async function setupRI(
       if (phase === 'ri-2c' && msg.includes('3-center')) next('ri-3c');
       else if (phase === 'ri-3c' && msg.includes('B matrix')) next('ri-b');
       const detail = phase === 'ri-2c'
-        ? (msg.includes('2-center') ? '(P|Q)' : msg.includes('Cholesky') ? 'Cholesky' : undefined)
+        ? (msg.includes('2-center') ? '(P|Q)' : undefined)
         : phase === 'ri-3c' ? msg.match(/\d+%/)?.[0] : undefined;
       if (detail) post({ type: 'step', id: phase, status: 'update', detail });
     },
