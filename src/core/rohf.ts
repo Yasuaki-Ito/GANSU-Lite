@@ -21,6 +21,7 @@ export class ROHF extends HF {
   private coeffOrth!: Matrix; // MO coefficients in orthogonal basis
   private _orbitalEnergies!: FloatArray;
   private eri!: ERIStored;
+  private _eriK?: ERIStored; // exchange integrals of range-separated hybrids, α and β included
   private _riData?: RIData;
   private energy = 0;
   private scfIter = 0;
@@ -43,6 +44,7 @@ export class ROHF extends HF {
       this.primitiveShells, this.normFactors, this.numBasis, 1e-10, onProgress, backend,
     );
     this.eri = new ERIStored(eriData, this.numBasis);
+    this._eriK = this.rangeSeparatedExchangeERI(this.eri, onProgress);
   }
 
   setRIData(ri: RIData) {
@@ -307,6 +309,8 @@ export class ROHF extends HF {
 
     // Hybrid DFT with stored ERIs: J + scaled K
     if (xc && hfExFrac > 0) {
+      const eriK = this._eriK ?? this.eri;
+      const scaleK = this._eriK ? 1 : hfExFrac;
       const Fa = new Matrix(n, n);
       const Fb = new Matrix(n, n);
       for (let i = 0; i < n; i++) {
@@ -318,14 +322,14 @@ export class ROHF extends HF {
               const Pa = this.densAlpha.get(k, l);
               const Pb = this.densBeta.get(k, l);
               const Jij = this.eri.get(i, j, k, l);
-              const Kij = this.eri.get(i, k, j, l);
+              const Kij = eriK.get(i, k, j, l);
               J += Ptot * Jij;
               Ka += Pa * Kij;
               Kb += Pb * Kij;
             }
           }
-          const ha = this.coreHamiltonianMatrix.get(i, j) + J - hfExFrac * Ka;
-          const hb = this.coreHamiltonianMatrix.get(i, j) + J - hfExFrac * Kb;
+          const ha = this.coreHamiltonianMatrix.get(i, j) + J - scaleK * Ka;
+          const hb = this.coreHamiltonianMatrix.get(i, j) + J - scaleK * Kb;
           Fa.set(i, j, ha); Fa.set(j, i, ha);
           Fb.set(i, j, hb); Fb.set(j, i, hb);
         }

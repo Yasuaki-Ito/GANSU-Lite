@@ -28,6 +28,7 @@ export class UHF extends HF {
   private _orbitalEnergiesAlpha!: FloatArray;
   private _orbitalEnergiesBeta!: FloatArray;
   private eri!: ERIStored;
+  private _eriK?: ERIStored; // exchange integrals of range-separated hybrids, α and β included
   private _riData?: RIData;
   private energy = 0;
 
@@ -42,6 +43,7 @@ export class UHF extends HF {
       this.primitiveShells, this.normFactors, this.numBasis, 1e-10, onProgress, backend,
     );
     this.eri = new ERIStored(eriData, this.numBasis);
+    this._eriK = this.rangeSeparatedExchangeERI(this.eri, onProgress);
   }
 
   setRIData(ri: RIData) {
@@ -245,6 +247,8 @@ export class UHF extends HF {
 
     // Hybrid DFT with stored ERIs: J + scaled K
     if (xc && hfExFrac > 0) {
+      const eriK = this._eriK ?? this.eri;
+      const scaleK = this._eriK ? 1 : hfExFrac;
       const Fa = new Matrix(n, n);
       const Fb = new Matrix(n, n);
       for (let i = 0; i < n; i++) {
@@ -256,14 +260,14 @@ export class UHF extends HF {
               const Pa = this.densityAlpha.get(k, l);
               const Pb = this.densityBeta.get(k, l);
               const Jij = this.eri.get(i, j, k, l);
-              const Kij = this.eri.get(i, k, j, l);
+              const Kij = eriK.get(i, k, j, l);
               J += Ptot * Jij;
               Ka += Pa * Kij;
               Kb += Pb * Kij;
             }
           }
-          const ha = this.coreHamiltonianMatrix.get(i, j) + J - hfExFrac * Ka;
-          const hb = this.coreHamiltonianMatrix.get(i, j) + J - hfExFrac * Kb;
+          const ha = this.coreHamiltonianMatrix.get(i, j) + J - scaleK * Ka;
+          const hb = this.coreHamiltonianMatrix.get(i, j) + J - scaleK * Kb;
           Fa.set(i, j, ha); Fa.set(j, i, ha);
           Fb.set(i, j, hb); Fb.set(j, i, hb);
         }
@@ -538,6 +542,8 @@ export class UHF extends HF {
       };
     }
 
+    const eriK = this._eriK ?? this.eri;
+    if (this._eriK) exchange = 1; // the fractions are in the integrals
     const zero = new Matrix(n, n);
     return (Y) => {
       const Da = symmetricProduct(Y[0], Cocc[0]);
@@ -548,7 +554,16 @@ export class UHF extends HF {
       }
 
       if (this.eriBackend !== 'js' && isWasmAvailable()) {
-        const v = computeFockUhfWasm(this.eri.data, Da.data, Db.data, Dt.data, zero.data, n);
+        let v = computeFockUhfWasm(
+          eriK.data, Da.data, Db.data, (this._eriK ? zero : Dt).data, zero.data, n,
+        );
+        if (v && this._eriK) { // J has integrals of its own: add it to −K
+          const J = computeFockUhfWasm(this.eri.data, zero.data, zero.data, Dt.data, zero.data, n);
+          v = J && {
+            fockAlpha: J.fockAlpha.map((x, k) => x + v!.fockAlpha[k]),
+            fockBeta: J.fockBeta.map((x, k) => x + v!.fockBeta[k]),
+          };
+        }
         if (v) return [new Matrix(n, n, v.fockAlpha), new Matrix(n, n, v.fockBeta)];
       }
 
@@ -560,10 +575,10 @@ export class UHF extends HF {
           for (let k = 0; k < n; k++) {
             for (let l = 0; l < n; l++) {
               const kl = k * n + l;
-              const exchange = this.eri.get(i, k, j, l);
+              const Kij = eriK.get(i, k, j, l);
               J += Dt.data[kl] * this.eri.get(i, j, k, l);
-              Ka += Da.data[kl] * exchange;
-              Kb += Db.data[kl] * exchange;
+              Ka += Da.data[kl] * Kij;
+              Kb += Db.data[kl] * Kij;
             }
           }
           Va.set(i, j, J - Ka); Va.set(j, i, J - Ka);

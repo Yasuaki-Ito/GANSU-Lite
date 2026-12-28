@@ -5,6 +5,8 @@ import { Matrix } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, matmulAtB } from '../linalg/matmul';
 import { computeOneElectronIntegrals } from './integrals1e';
+import { computeLongRangeERIs } from './integrals2e';
+import { ERIStored } from './eri';
 import type { SCFAccelMethod, SCFAccelParams, SCFAccelerator } from './scfAccelerator';
 import { createAccelerator } from './accelFactory';
 import type { XCFunctional } from './xcFunctional';
@@ -95,6 +97,22 @@ export abstract class HF {
     if (this._xcFunctional?.rangeSeparation?.beta) {
       throw new Error(`${this._xcFunctional.name} needs stored ERIs: RI has no long-range exchange`);
     }
+  }
+
+  /** Range-separated hybrids: the integrals of the operator [α + β·erf(ωr)]/r that the exact
+   *  exchange uses. Undefined for other functionals, whose exchange is a fraction of eri. */
+  protected rangeSeparatedExchangeERI(
+    eri: ERIStored, onProgress?: (percent: number, msg?: string) => void,
+  ): ERIStored | undefined {
+    const rs = this._xcFunctional?.rangeSeparation;
+    if (!rs || rs.beta === 0 || rs.omega <= 0) return undefined;
+    onProgress?.(50, `Long-range ERI (ω=${rs.omega})`);
+    const data = computeLongRangeERIs(
+      this.primitiveShells, this.normFactors, this.numBasis, rs.omega, 1e-10,
+    );
+    for (let k = 0; k < data.length; k++) data[k] = rs.alpha * eri.data[k] + rs.beta * data[k];
+    onProgress?.(100, 'Long-range ERI done');
+    return new ERIStored(data, this.numBasis);
   }
 
   get isDFT(): boolean { return this._xcFunctional !== undefined; }
