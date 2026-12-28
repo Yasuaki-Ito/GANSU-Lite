@@ -21,7 +21,7 @@ import { computeCIS, type CISExcitedState } from '../core/cis';
 import { renderSpectrumChart } from './spectrumChart';
 import { computeSOADDensity } from '../core/initialGuess';
 import { writeMolden } from '../core/moldenWriter';
-import type { WorkerRequest, WorkerResponse, WorkerResult, EriBackend, SCFAccelMethod, SCFAccelParams } from '../core/scfWorker';
+import { runSCFJob, type WorkerRequest, type WorkerResponse, type WorkerResult, type EriBackend, type SCFAccelMethod, type SCFAccelParams } from '../core/scfJob';
 import { getCalibration, getWasmPostHFThreshold } from '../core/calibration';
 import { isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from '../core/eriWasm';
 import { toggleTheme } from './theme';
@@ -34,6 +34,11 @@ import { computeRIMP2Energy, computeRIUMP2Energy } from '../core/riMP2';
 import type { DFTConfig } from '../core/builder';
 import type { FunctionalName } from '../core/xcFunctional';
 import type { GridLevel } from '../core/grid';
+
+/** The Worker did not load or crashed; runHere does the same job on the main thread. */
+class WorkerUnavailableError extends Error {
+  constructor(readonly runHere: () => Promise<WorkerResult>) { super('Worker failed'); }
+}
 
 interface SampleMolecule {
   xyz: string;
@@ -1167,7 +1172,7 @@ export function initApp(root: HTMLElement) {
 
       const t0 = performance.now();
 
-      // Try Web Worker first, fall back to main thread
+      // Web Worker; if it cannot run, the same job on the main thread
       // RI runs on main thread only (needs async auxiliary basis loading)
       const cisOpts = runCIS ? { runCIS: true, excitedTriplet, cisNStates, fullCasida } : undefined;
       let workerResult: WorkerResult;
@@ -1179,11 +1184,12 @@ export function initApp(root: HTMLElement) {
           cancelWorker = run.cancel;
           workerResult = await run.promise;
         } catch (workerErr) {
-          // If cancelled, handle separately
-          if (workerErr instanceof Error && workerErr.message === 'Cancelled') throw workerErr;
+          // Cancelled, or an error of the calculation itself, which would only come up again
+          if (!(workerErr instanceof WorkerUnavailableError)) throw workerErr;
           log(t('log.workerFallback'), 'progress');
           cancelWorker = null;
-          workerResult = await runOnMainThread(xyzText, gbsText, method, charge, multiplicity, runMP2, runMP3, runCCSD, initialGuess, eriBackend, useRI, auxBasisMode, scfAccelMethod, scfAccelParams, atoms, log, handleProgress, iterHistory, handleStep, handleIteration, undefined, cisOpts);
+          iterHistory.length = 0;
+          workerResult = await workerErr.runHere();
         }
       }
 
@@ -1241,19 +1247,17 @@ export function initApp(root: HTMLElement) {
     dispersion?: 'none' | 'd2' | 'd3bj',
   ): { promise: Promise<WorkerResult>; cancel: () => void } {
     let cancelFn: () => void = () => {};
-    const promise = new Promise<WorkerResult>((resolve, reject) => {
-      const worker = new Worker(
-        new URL('../core/scfWorker.ts', import.meta.url),
-        { type: 'module' },
-      );
+    const request: WorkerRequest = {
+      type: 'run-scf', xyzText, basisGBS, basisPurity: purityGroup.value as 'auto' | 'cartesian' | 'spherical', method, charge, multiplicity, runMP2, runMP3, runCCSD, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, scfAccelMethod, scfAccelParams,
+      calibration: getCalibration(),
+      baseUrl: import.meta.env.BASE_URL,
+      dftConfig,
+      ...(cisOpts?.runCIS ? { runCIS: true, excitedTriplet: cisOpts.excitedTriplet, cisNStates: cisOpts.cisNStates, fullCasida: cisOpts.fullCasida } : {}),
+      ...(runADC2 ? { runADC2: true, excitedTriplet: root.querySelector<HTMLSelectElement>('#cis-spin-type')!.value === 'triplet', cisNStates: +(root.querySelector<HTMLInputElement>('#cis-nstates')!.value) || 5 } : {}),
+    };
 
-      cancelFn = () => {
-        worker.terminate();
-        reject(new Error('Cancelled'));
-      };
-
-      worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
-        const msg = e.data;
+    const receiver = (resolve: (r: WorkerResult) => void, reject: (e: Error) => void) =>
+      (msg: WorkerResponse) => {
         switch (msg.type) {
           case 'progress':
             handleProgress(msg.message);
@@ -1269,29 +1273,46 @@ export function initApp(root: HTMLElement) {
             handleStep(msg.id, msg.status, msg.detail);
             break;
           case 'result':
-            worker.terminate();
             resolve(msg);
             break;
           case 'error':
-            worker.terminate();
             reject(new Error(msg.message));
             break;
         }
       };
+    const runHere = () => new Promise<WorkerResult>((resolve, reject) => {
+      void runSCFJob(request, receiver(resolve, reject));
+    });
 
-      worker.onerror = (e) => {
+    const promise = new Promise<WorkerResult>((resolve, reject) => {
+      let worker: Worker;
+      try {
+        worker = new Worker(
+          new URL('../core/scfWorker.ts', import.meta.url),
+          { type: 'module' },
+        );
+      } catch {
+        reject(new WorkerUnavailableError(runHere));
+        return;
+      }
+
+      cancelFn = () => {
         worker.terminate();
-        reject(new Error(e.message || 'Worker failed'));
+        reject(new Error('Cancelled'));
       };
 
-      worker.postMessage({
-        type: 'run-scf', xyzText, basisGBS, basisPurity: purityGroup.value as 'auto' | 'cartesian' | 'spherical', method, charge, multiplicity, runMP2, runMP3, runCCSD, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, scfAccelMethod, scfAccelParams,
-        calibration: getCalibration(),
-        baseUrl: import.meta.env.BASE_URL,
-        dftConfig,
-        ...(cisOpts?.runCIS ? { runCIS: true, excitedTriplet: cisOpts.excitedTriplet, cisNStates: cisOpts.cisNStates, fullCasida: cisOpts.fullCasida } : {}),
-        ...(runADC2 ? { runADC2: true, excitedTriplet: root.querySelector<HTMLSelectElement>('#cis-spin-type')!.value === 'triplet', cisNStates: +(root.querySelector<HTMLInputElement>('#cis-nstates')!.value) || 5 } : {}),
-      } satisfies WorkerRequest);
+      const receive = receiver(resolve, reject);
+      worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+        if (e.data.type === 'result' || e.data.type === 'error') worker.terminate();
+        receive(e.data);
+      };
+
+      worker.onerror = () => {
+        worker.terminate();
+        reject(new WorkerUnavailableError(runHere));
+      };
+
+      worker.postMessage(request);
     });
     return { promise, cancel: () => cancelFn() };
   }
