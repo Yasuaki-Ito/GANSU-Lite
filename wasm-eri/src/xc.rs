@@ -198,10 +198,10 @@ fn vwn5_correlation(rho_a: f64, rho_b: f64) -> (f64, f64, f64) {
         let denom1 = (2.0 * x + b).powi(2) + q * q;
         let depsdx = a * (
             2.0 / x - dxdx / xc
-            - 4.0 * b / (q * denom1)
+            - 4.0 * b / denom1
             - b * x0 / x0c * (
                 2.0 / (x - x0) - dxdx / xc
-                - 4.0 * (b + 2.0 * x0) / (q * denom1)
+                - 4.0 * (b + 2.0 * x0) / denom1
             )
         );
         let deps = depsdx / (2.0 * x); // dε/drs (x = sqrt(rs))
@@ -242,39 +242,38 @@ fn vwn5_correlation(rho_a: f64, rho_b: f64) -> (f64, f64, f64) {
 }
 
 // ─── B88 exchange ───
-fn b88_exchange(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64) -> XCOutput {
-    let (s_exc, s_vra, s_vrb) = slater_exchange(rho_a, rho_b);
-    let beta = 0.0042f64;
-
-    let eval_b88 = |rs: f64, gs: f64| -> f64 {
-        if rs < 1e-20 { return 0.0; }
-        let r43 = rs.powf(4.0 / 3.0);
-        let x = gs.max(0.0).sqrt() / r43;
-        -beta * r43 * x * x / (1.0 + 6.0 * beta * x * x.asinh())
-    };
-
-    let exc_gga = eval_b88(rho_a, gamma_aa) + eval_b88(rho_b, gamma_bb);
-
-    let h = 1e-6f64;
-    let e0a = eval_b88(rho_a, gamma_aa);
-    let e0b = eval_b88(rho_b, gamma_bb);
-    let vr_a = if rho_a > 1e-20 { (eval_b88(rho_a + h, gamma_aa) - eval_b88(rho_a - h, gamma_aa)) / (2.0 * h) } else { 0.0 };
-    let vr_b = if rho_b > 1e-20 { (eval_b88(rho_b + h, gamma_bb) - eval_b88(rho_b - h, gamma_bb)) / (2.0 * h) } else { 0.0 };
-    let vg_aa = if rho_a > 1e-20 { (eval_b88(rho_a, gamma_aa + h) - e0a) / h } else { 0.0 };
-    let vg_bb = if rho_b > 1e-20 { (eval_b88(rho_b, gamma_bb + h) - e0b) / h } else { 0.0 };
-
-    let rho = rho_a + rho_b;
+fn spin_sum(slater: (f64, f64, f64), a: (f64, f64, f64), b: (f64, f64, f64), rho: f64) -> XCOutput {
     XCOutput {
-        exc: if rho > 1e-20 { (s_exc * rho + exc_gga) / rho } else { 0.0 },
-        vrho_a: s_vra + vr_a,
-        vrho_b: s_vrb + vr_b,
-        vgamma_aa: vg_aa,
-        vgamma_bb: vg_bb,
+        exc: if rho > 1e-20 { (slater.0 * rho + a.0 + b.0) / rho } else { 0.0 },
+        vrho_a: slater.1 + a.1,
+        vrho_b: slater.2 + b.1,
+        vgamma_aa: a.2,
+        vgamma_bb: b.2,
         vgamma_ab: 0.0,
     }
 }
 
+/// B88 gradient correction of one spin: (energy per volume, d/drho, d/dgamma)
+fn b88_correction(rho: f64, gamma: f64) -> (f64, f64, f64) {
+    if rho < 1e-20 { return (0.0, 0.0, 0.0); }
+    let beta = 0.0042f64;
+    let r13 = rho.cbrt();
+    let r43 = rho * r13;
+    let x = gamma.max(0.0).sqrt() / r43;
+    let ash = x.asinh();
+    let d = 1.0 + 6.0 * beta * x * ash;
+    let dd = 6.0 * beta * (ash + x / (1.0 + x * x).sqrt());
+    let g = -beta * x * x / d; // e = rho^(4/3) g(x)
+    let dg_over_x = -beta * (2.0 * d - x * dd) / (d * d); // g'(x) / x, finite at x = 0
+    (r43 * g, 4.0 / 3.0 * r13 * (g - x * x * dg_over_x), dg_over_x / (2.0 * r43))
+}
+
+fn b88_exchange(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64) -> XCOutput {
+    spin_sum(slater_exchange(rho_a, rho_b), b88_correction(rho_a, gamma_aa), b88_correction(rho_b, gamma_bb), rho_a + rho_b)
+}
+
 // ─── LYP correlation ───
+// The energy per volume is linear in the gammas: e = t1 + t4 + cAA gAA + cBB gBB + cAB gAB
 fn lyp_correlation(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64, gamma_ab: f64) -> XCOutput {
     let rho = rho_a + rho_b;
     if rho < 1e-20 {
@@ -283,143 +282,132 @@ fn lyp_correlation(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64, gamma_a
 
     let a = 0.04918f64; let b = 0.132f64; let c = 0.2533f64; let d = 0.349f64;
     let cf = 0.3 * (3.0 * PI * PI).powf(2.0 / 3.0);
-    let cf_scaled = 2.0f64.powf(11.0 / 3.0) * cf;
+    let cfs = 2.0f64.powf(11.0 / 3.0) * cf;
 
-    let eval_lyp = |ra: f64, rb: f64, gaa: f64, gbb: f64, gab: f64| -> f64 {
-        let r = ra + rb;
-        if r < 1e-20 || ra < 0.0 || rb < 0.0 { return 0.0; }
-        let r13 = r.powf(-1.0 / 3.0);
-        let om = (-c * r13).exp() / (1.0 + d * r13) * r.powf(-11.0 / 3.0);
-        let dl = c * r13 + d * r13 / (1.0 + d * r13);
-        let g = gaa + gbb + 2.0 * gab;
-        let t1 = -a * 4.0 * ra * rb / (r * (1.0 + d * r13));
-        let t2 = -a * b * om * ra * rb * (
-            (47.0 / 18.0 - 7.0 * dl / 18.0) * g
-            + (-5.0 / 2.0 + dl / 18.0) * (gaa + gbb)
-            + (11.0 - dl) / 9.0 * (ra * gaa / r + rb * gbb / r)
-        );
-        let t3 = -a * b * om * (
-            -2.0 / 3.0 * r * r * g
-            + (2.0 / 3.0 * r * r - ra * ra) * gbb
-            + (2.0 / 3.0 * r * r - rb * rb) * gaa
-        );
-        let t4 = -a * b * om * ra * rb * cf_scaled * (ra.powf(8.0 / 3.0) + rb.powf(8.0 / 3.0));
-        t1 + t2 + t3 + t4
+    let q = 1.0 / rho.cbrt();
+    let den = 1.0 + d * q;
+    let omega = (-c * q).exp() / den * rho.powf(-11.0 / 3.0);
+    let delta = c * q + d * q / den;
+    let dln_omega = (delta - 11.0) / (3.0 * rho);
+    let d_delta = -q / (3.0 * rho) * (c + d / (den * den));
+    let abw = a * b * omega;
+    let ab = rho_a * rho_b;
+
+    let t1 = -4.0 * a * ab / (rho * den);
+    let dln_t1 = -1.0 / rho + d * q / (3.0 * rho * den);
+    let ra53 = rho_a.powf(5.0 / 3.0);
+    let rb53 = rho_b.powf(5.0 / 3.0);
+    let s_tf = ra53 * rho_a + rb53 * rho_b;
+    let t4 = -abw * cfs * ab * s_tf;
+
+    // Coefficient of the gamma of the spin with density r (the other one has density s): (value, d/dr, d/ds)
+    let coef = |r: f64, s: f64| -> (f64, f64, f64) {
+        let e = (11.0 - delta) / 9.0;
+        let k = 1.0 / 9.0 - delta / 3.0 + e * r / rho;
+        let dk = -d_delta / 3.0 - d_delta / 9.0 * r / rho;
+        let v = -abw * (r * s * k - s * s);
+        (
+            v,
+            dln_omega * v - abw * (s * k + r * s * (dk + e * s / (rho * rho))),
+            dln_omega * v - abw * (r * k + r * s * (dk - e * r / (rho * rho)) - 2.0 * s),
+        )
+    };
+    let (ca, ca_a, ca_b) = coef(rho_a, rho_b);
+    let (cb, cb_b, cb_a) = coef(rho_b, rho_a);
+    let cab = -abw * (ab * (47.0 - 7.0 * delta) / 9.0 - 4.0 / 3.0 * rho * rho);
+    let dcab = |s: f64| -> f64 {
+        dln_omega * cab - abw * (s * (47.0 - 7.0 * delta) / 9.0 - ab * 7.0 * d_delta / 9.0 - 8.0 / 3.0 * rho)
     };
 
-    let e0 = eval_lyp(rho_a, rho_b, gamma_aa, gamma_bb, gamma_ab);
-    let exc_val = e0 / rho;
-
-    let h = 1e-6f64;
-    let vr_a = if rho_a > h {
-        (eval_lyp(rho_a + h, rho_b, gamma_aa, gamma_bb, gamma_ab)
-         - eval_lyp(rho_a - h, rho_b, gamma_aa, gamma_bb, gamma_ab)) / (2.0 * h)
-    } else {
-        (eval_lyp(rho_a + h, rho_b, gamma_aa, gamma_bb, gamma_ab) - e0) / h
-    };
-    let vr_b = if rho_b > h {
-        (eval_lyp(rho_a, rho_b + h, gamma_aa, gamma_bb, gamma_ab)
-         - eval_lyp(rho_a, rho_b - h, gamma_aa, gamma_bb, gamma_ab)) / (2.0 * h)
-    } else {
-        (eval_lyp(rho_a, rho_b + h, gamma_aa, gamma_bb, gamma_ab) - e0) / h
-    };
-    let vg_aa = (eval_lyp(rho_a, rho_b, gamma_aa + h, gamma_bb, gamma_ab) - e0) / h;
-    let vg_bb = (eval_lyp(rho_a, rho_b, gamma_aa, gamma_bb + h, gamma_ab) - e0) / h;
-    let vg_ab = (eval_lyp(rho_a, rho_b, gamma_aa, gamma_bb, gamma_ab + h) - e0) / h;
-
-    XCOutput { exc: exc_val, vrho_a: vr_a, vrho_b: vr_b, vgamma_aa: vg_aa, vgamma_bb: vg_bb, vgamma_ab: vg_ab }
+    XCOutput {
+        exc: (t1 + t4 + ca * gamma_aa + cb * gamma_bb + cab * gamma_ab) / rho,
+        vrho_a: -4.0 * a * rho_b / (rho * den) + t1 * dln_t1
+            + dln_omega * t4 - abw * cfs * (rho_b * s_tf + ab * 8.0 / 3.0 * ra53)
+            + ca_a * gamma_aa + cb_a * gamma_bb + dcab(rho_b) * gamma_ab,
+        vrho_b: -4.0 * a * rho_a / (rho * den) + t1 * dln_t1
+            + dln_omega * t4 - abw * cfs * (rho_a * s_tf + ab * 8.0 / 3.0 * rb53)
+            + ca_b * gamma_aa + cb_b * gamma_bb + dcab(rho_a) * gamma_ab,
+        vgamma_aa: ca, vgamma_bb: cb, vgamma_ab: cab,
+    }
 }
 
 // ─── PBE exchange ───
-fn pbe_exchange(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64) -> XCOutput {
-    let (s_exc, s_vra, s_vrb) = slater_exchange(rho_a, rho_b);
+/// PBE gradient correction to the exchange of one spin: (energy per volume, d/drho, d/dgamma)
+fn pbe_exchange_correction(rho: f64, gamma: f64) -> (f64, f64, f64) {
+    if rho < 1e-20 { return (0.0, 0.0, 0.0); }
     let kappa = 0.8040f64;
     let mu = 0.2195149727645171f64;
+    let r13 = rho.cbrt();
+    let pref = -TWO_1_3 * CX * rho * r13;
+    let kf = (6.0 * PI * PI).cbrt() * r13;
+    let s2_per_gamma = 1.0 / (4.0 * rho * rho * kf * kf);
+    let s2 = gamma * s2_per_gamma;
+    let den = 1.0 + mu * s2 / kappa;
+    let f1 = mu * s2 / den; // F_x - 1
+    let df = mu / (den * den); // dF_x / ds^2
+    (pref * f1, pref / rho * (4.0 / 3.0 * f1 - 8.0 / 3.0 * s2 * df), pref * df * s2_per_gamma)
+}
 
-    let eval_pbe_s = |r: f64, g: f64| -> f64 {
-        if r < 1e-20 { return 0.0; }
-        let k = (6.0 * PI * PI * r).powf(1.0 / 3.0);
-        let ss = g / (4.0 * r * r * k * k);
-        let f = 1.0 + kappa - kappa / (1.0 + mu * ss / kappa);
-        r * (-TWO_1_3 * CX * r.powf(1.0 / 3.0)) * (f - 1.0)
-    };
-
-    let mut exc_gga = 0.0;
-    let mut vr_a = 0.0; let mut vr_b = 0.0;
-    let mut vg_aa = 0.0; let mut vg_bb = 0.0;
-    let h = 1e-6f64;
-
-    for &(rho_s, gamma_ss, is_a) in &[(rho_a, gamma_aa, true), (rho_b, gamma_bb, false)] {
-        if rho_s < 1e-20 { continue; }
-        exc_gga += eval_pbe_s(rho_s, gamma_ss);
-        let vr = (eval_pbe_s(rho_s + h, gamma_ss) - eval_pbe_s(rho_s - h, gamma_ss)) / (2.0 * h);
-        let vg = (eval_pbe_s(rho_s, gamma_ss + h) - eval_pbe_s(rho_s, gamma_ss - h)) / (2.0 * h);
-        if is_a { vr_a = vr; vg_aa = vg; } else { vr_b = vr; vg_bb = vg; }
-    }
-
-    let rho = rho_a + rho_b;
-    XCOutput {
-        exc: if rho > 1e-20 { (s_exc * rho + exc_gga) / rho } else { 0.0 },
-        vrho_a: s_vra + vr_a,
-        vrho_b: s_vrb + vr_b,
-        vgamma_aa: vg_aa,
-        vgamma_bb: vg_bb,
-        vgamma_ab: 0.0,
-    }
+fn pbe_exchange(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64) -> XCOutput {
+    spin_sum(
+        slater_exchange(rho_a, rho_b),
+        pbe_exchange_correction(rho_a, gamma_aa), pbe_exchange_correction(rho_b, gamma_bb), rho_a + rho_b,
+    )
 }
 
 // ─── PBE correlation ───
+// e = rho (eps + H), H = gamma phi^3 ln(1 + (beta/gamma) T), T = t^2 (1 + y) / (1 + y + y^2), y = A t^2
 fn pbe_correlation(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64, gamma_ab: f64) -> XCOutput {
-    let (vwn_exc, vwn_vra, vwn_vrb) = vwn5_correlation(rho_a, rho_b);
+    let (eps, vwn_a, vwn_b) = vwn5_correlation(rho_a, rho_b);
     let rho = rho_a + rho_b;
     if rho < 1e-20 {
-        return XCOutput { exc: vwn_exc, vrho_a: vwn_vra, vrho_b: vwn_vrb, vgamma_aa: 0.0, vgamma_bb: 0.0, vgamma_ab: 0.0 };
+        return XCOutput { exc: eps, vrho_a: vwn_a, vrho_b: vwn_b, vgamma_aa: 0.0, vgamma_bb: 0.0, vgamma_ab: 0.0 };
     }
 
-    let beta_pbe = 0.06672455060314922f64;
-    let gamma_pbe = 0.031090690869654895f64;
+    let beta = 0.06672455060314922f64;
+    let gamma = 0.031090690869654895f64;
+    let bg = beta / gamma;
 
-    let eval_h = |ra: f64, rb: f64, gaa: f64, gbb: f64, gab: f64| -> f64 {
-        let r = ra + rb;
-        if r < 1e-20 || ra < 0.0 || rb < 0.0 { return 0.0; }
-        let vwn_e = vwn5_correlation(ra, rb).0;
-        let z = (ra - rb) / r;
-        let ph = 0.5 * (if (1.0 + z) > 1e-20 { (1.0 + z).powf(2.0 / 3.0) } else { 0.0 })
-               + 0.5 * (if (1.0 - z) > 1e-20 { (1.0 - z).powf(2.0 / 3.0) } else { 0.0 });
-        let ph3 = ph * ph * ph;
-        let kf = (3.0 * PI * PI * r).powf(1.0 / 3.0);
-        let ks = (4.0 * kf / PI).sqrt();
-        let t2 = (gaa + gbb + 2.0 * gab) / (4.0 * ph * ph * ks * ks * r * r);
-        // PBE (1996) eq. 8: divide by gamma * phi^3, not gamma alone (matters only when phi < 1).
-        let exp_val = (-vwn_e / (gamma_pbe * ph3)).exp();
-        let a = beta_pbe / gamma_pbe / (if (exp_val - 1.0).abs() > 1e-30 { exp_val - 1.0 } else { 1e-30 });
-        let at2 = a * t2;
-        let h_val = gamma_pbe * ph3 * (1.0 + beta_pbe / gamma_pbe * t2 * (1.0 + at2) / (1.0 + at2 + at2 * at2)).ln();
-        r * h_val // return rho*H
-    };
+    let zeta = (rho_a - rho_b) / rho;
+    let zp = 1.0 + zeta;
+    let zm = 1.0 - zeta;
+    let zp13 = if zp > 1e-10 { zp.cbrt() } else { 0.0 };
+    let zm13 = if zm > 1e-10 { zm.cbrt() } else { 0.0 };
+    let phi = 0.5 * (zp13 * zp13 + zm13 * zm13);
+    // dphi/dzeta; a term is dropped where its spin is empty (it diverges there), as libxc does
+    let dphi = ((if zp13 > 0.0 { 1.0 / zp13 } else { 0.0 }) - (if zm13 > 0.0 { 1.0 / zm13 } else { 0.0 })) / 3.0;
+    let phi3 = phi * phi * phi;
+    let gphi3 = gamma * phi3;
+    let ks2 = 4.0 * (3.0 * PI * PI * rho).cbrt() / PI;
+    let t2_per_gamma = 1.0 / (4.0 * phi * phi * ks2 * rho * rho);
+    let t2 = (gamma_aa + gamma_bb + 2.0 * gamma_ab).max(0.0) * t2_per_gamma;
 
-    let h0 = eval_h(rho_a, rho_b, gamma_aa, gamma_bb, gamma_ab);
-    let h_per_particle = if rho > 1e-20 { h0 / rho } else { 0.0 };
+    // PBE (1996) eq. 8: divide by gamma * phi^3, not gamma alone (matters only when phi < 1).
+    let u = -eps / gphi3;
+    let em1 = { let v = u.exp_m1(); if v == 0.0 { 1e-30 } else { v } };
+    let a = bg / em1;
+    let y = a * t2;
+    let den = 1.0 + y + y * y;
+    let t = t2 * (1.0 + y) / den;
+    let h = gphi3 * (bg * t).ln_1p();
 
-    let h = 1e-6f64;
-    let vr_a = vwn_vra + if rho_a > h {
-        (eval_h(rho_a + h, rho_b, gamma_aa, gamma_bb, gamma_ab) - eval_h(rho_a - h, rho_b, gamma_aa, gamma_bb, gamma_ab)) / (2.0 * h)
-    } else {
-        (eval_h(rho_a + h, rho_b, gamma_aa, gamma_bb, gamma_ab) - h0) / h
-    };
-    let vr_b = vwn_vrb + if rho_b > h {
-        (eval_h(rho_a, rho_b + h, gamma_aa, gamma_bb, gamma_ab) - eval_h(rho_a, rho_b - h, gamma_aa, gamma_bb, gamma_ab)) / (2.0 * h)
-    } else {
-        (eval_h(rho_a, rho_b + h, gamma_aa, gamma_bb, gamma_ab) - h0) / h
-    };
-    let vg_aa = (eval_h(rho_a, rho_b, gamma_aa + h, gamma_bb, gamma_ab) - h0) / h;
-    let vg_bb = (eval_h(rho_a, rho_b, gamma_aa, gamma_bb + h, gamma_ab) - h0) / h;
-    let vg_ab = (eval_h(rho_a, rho_b, gamma_aa, gamma_bb, gamma_ab + h) - h0) / h;
+    let dh_dt = beta * phi3 / (1.0 + bg * t);
+    let dt_dt2 = (1.0 + 2.0 * y) / (den * den);
+    let dt_da = -t2 * t2 * y * (2.0 + y) / (den * den);
+    let da_du = -a * (1.0 + 1.0 / em1); // u = -eps / (gamma phi^3)
+    let dh_du = dh_dt * dt_da * da_du;
+    let dh_dphi = 3.0 * h / phi - dh_dt * dt_dt2 * 2.0 * t2 / phi - 3.0 * u / phi * dh_du;
+    // rho dH/drho_s: t^2 ~ rho^(-7/3) at fixed zeta; rho deps/drho_s = v - eps;
+    // rho dzeta/drho_a = 1 - zeta, rho dzeta/drho_b = -(1 + zeta)
+    let common = h - dh_dt * dt_dt2 * 7.0 / 3.0 * t2;
+    let v_h = |v: f64, dz: f64| -> f64 { common - dh_du * (v - eps) / gphi3 + dh_dphi * dphi * dz };
+    let vg = rho * dh_dt * dt_dt2 * t2_per_gamma;
 
     XCOutput {
-        exc: vwn_exc + h_per_particle,
-        vrho_a: vr_a, vrho_b: vr_b,
-        vgamma_aa: vg_aa, vgamma_bb: vg_bb, vgamma_ab: vg_ab,
+        exc: eps + h,
+        vrho_a: vwn_a + v_h(vwn_a, zm),
+        vrho_b: vwn_b + v_h(vwn_b, -zp),
+        vgamma_aa: vg, vgamma_bb: vg, vgamma_ab: 2.0 * vg,
     }
 }
 
@@ -614,7 +602,7 @@ pub fn compute_xc(
         if rho_a < 0.0 { rho_a = 0.0; }
         if rho_b < 0.0 { rho_b = 0.0; }
         let rho = rho_a + rho_b;
-        if rho < 1e-20 { continue; }
+        if rho < 1e-10 { continue; } // same cutoff as xcIntegration.ts
 
         let gaa = if need_grad { grad_ax * grad_ax + grad_ay * grad_ay + grad_az * grad_az } else { 0.0 };
         let gbb = if need_grad { grad_bx * grad_bx + grad_by * grad_by + grad_bz * grad_bz } else { 0.0 };

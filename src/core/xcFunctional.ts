@@ -154,39 +154,40 @@ function vwn5Correlation(rhoA: number, rhoB: number): XCOutput {
 function b88Exchange(rhoA: number, rhoB: number,
                      gammaAA: number, gammaBB: number): XCOutput {
   const slater = slaterExchange(rhoA, rhoB);
-  const beta = 0.0042;
-
-  // B88 GGA correction energy density (per volume) for one spin
-  const evalB88 = (rs: number, gs: number): number => {
-    if (rs < 1e-20) return 0;
-    const r43 = Math.pow(rs, 4 / 3);
-    const x = Math.sqrt(Math.max(0, gs)) / r43;
-    return -beta * r43 * x * x / (1 + 6 * beta * x * Math.asinh(x));
-  };
-
-  const excGGA = evalB88(rhoA, gammaAA) + evalB88(rhoB, gammaBB);
-
-  // Finite-difference derivatives
-  const h = 1e-6;
-  const e0A = evalB88(rhoA, gammaAA);
-  const e0B = evalB88(rhoB, gammaBB);
-  const vrA = rhoA > 1e-20 ? (evalB88(rhoA + h, gammaAA) - evalB88(rhoA - h, gammaAA)) / (2 * h) : 0;
-  const vrB = rhoB > 1e-20 ? (evalB88(rhoB + h, gammaBB) - evalB88(rhoB - h, gammaBB)) / (2 * h) : 0;
-  const vgAA = rhoA > 1e-20 ? (evalB88(rhoA, gammaAA + h) - e0A) / h : 0;
-  const vgBB = rhoB > 1e-20 ? (evalB88(rhoB, gammaBB + h) - e0B) / h : 0;
-
+  const a = b88Correction(rhoA, gammaAA);
+  const b = b88Correction(rhoB, gammaBB);
   const rho = rhoA + rhoB;
   return {
-    exc: rho > 1e-20 ? (slater.exc * rho + excGGA) / rho : 0,
-    vrhoA: slater.vrhoA + vrA,
-    vrhoB: slater.vrhoB + vrB,
-    vgammaAA: vgAA,
-    vgammaBB: vgBB,
+    exc: rho > 1e-20 ? (slater.exc * rho + a.e + b.e) / rho : 0,
+    vrhoA: slater.vrhoA + a.vrho,
+    vrhoB: slater.vrhoB + b.vrho,
+    vgammaAA: a.vgamma,
+    vgammaBB: b.vgamma,
     vgammaAB: 0,
   };
 }
 
+/** B88 gradient correction of one spin (energy per volume) and its derivatives. */
+function b88Correction(rho: number, gamma: number): { e: number; vrho: number; vgamma: number } {
+  if (rho < 1e-20) return { e: 0, vrho: 0, vgamma: 0 };
+  const beta = 0.0042;
+  const r13 = Math.cbrt(rho);
+  const r43 = rho * r13;
+  const x = Math.sqrt(Math.max(0, gamma)) / r43;
+  const ash = Math.asinh(x);
+  const D = 1 + 6 * beta * x * ash;
+  const dD = 6 * beta * (ash + x / Math.sqrt(1 + x * x));
+  const g = -beta * x * x / D;                     // e = ρ^(4/3) g(x)
+  const dgOverX = -beta * (2 * D - x * dD) / (D * D); // g'(x) / x, finite at x = 0
+  return {
+    e: r43 * g,
+    vrho: (4 / 3) * r13 * (g - x * x * dgOverX),
+    vgamma: dgOverX / (2 * r43),
+  };
+}
+
 // ── GGA: LYP correlation ──
+// The energy per volume is linear in the gammas: e = t1 + t4 + cAA γAA + cBB γBB + cAB γAB
 function lypCorrelation(rhoA: number, rhoB: number,
                         gammaAA: number, gammaBB: number, gammaAB: number): XCOutput {
   const rho = rhoA + rhoB;
@@ -194,180 +195,137 @@ function lypCorrelation(rhoA: number, rhoB: number,
 
   const a = 0.04918, b = 0.132, c = 0.2533, d = 0.349;
   const CF = 0.3 * Math.pow(3 * Math.PI * Math.PI, 2 / 3);
+  const CFs = Math.pow(2, 11 / 3) * CF; // spin-scaled Thomas-Fermi
 
-  const rho13 = Math.pow(rho, -1 / 3);
-  const omega = Math.exp(-c * rho13) / (1 + d * rho13) * Math.pow(rho, -11 / 3);
-  const delta = c * rho13 + d * rho13 / (1 + d * rho13);
-  const gamma = gammaAA + gammaBB + 2 * gammaAB;
+  const q = 1 / Math.cbrt(rho);
+  const den = 1 + d * q;
+  const omega = Math.exp(-c * q) / den * Math.pow(rho, -11 / 3);
+  const delta = c * q + d * q / den;
+  const dlnOmega = (delta - 11) / (3 * rho);                 // ω'/ω
+  const dDelta = -q / (3 * rho) * (c + d / (den * den));     // δ'
+  const abw = a * b * omega;
+  const ab = rhoA * rhoB;
 
-  const term1 = -a * 4 * rhoA * rhoB / (rho * (1 + d * rho13));
-  const term2 = -a * b * omega * rhoA * rhoB * (
-    (47 / 18 - 7 * delta / 18) * gamma +
-    (-5 / 2 + delta / 18) * (gammaAA + gammaBB) +
-    (11 - delta) / 9 * (rhoA * gammaAA / rho + rhoB * gammaBB / rho)
-  );
-  const term3 = -a * b * omega * (
-    -2 / 3 * rho * rho * gamma +
-    (2 / 3 * rho * rho - rhoA * rhoA) * gammaBB +
-    (2 / 3 * rho * rho - rhoB * rhoB) * gammaAA
-  );
-  const CF_scaled = Math.pow(2, 11 / 3) * CF; // spin-scaled Thomas-Fermi
-  const term4 = -a * b * omega * rhoA * rhoB * (
-    CF_scaled * (Math.pow(Math.max(0, rhoA), 8 / 3) + Math.pow(Math.max(0, rhoB), 8 / 3))
-  );
+  const t1 = -4 * a * ab / (rho * den);
+  const dlnT1 = -1 / rho + d * q / (3 * rho * den);
+  const rA53 = Math.pow(rhoA, 5 / 3), rB53 = Math.pow(rhoB, 5 / 3);
+  const S = rA53 * rhoA + rB53 * rhoB;
+  const t4 = -abw * CFs * ab * S;
 
-  const exc_val = (term1 + term2 + term3 + term4) / rho;
-
-  // For LYP derivatives, use finite differences for simplicity in Phase 1
-  const h = 1e-6;
-  const evalLYP = (rA: number, rB: number, gAA: number, gBB: number, gAB: number): number => {
-    const r = rA + rB;
-    if (r < 1e-20 || rA < 0 || rB < 0) return 0;
-    const r13 = Math.pow(r, -1 / 3);
-    const om = Math.exp(-c * r13) / (1 + d * r13) * Math.pow(r, -11 / 3);
-    const dl = c * r13 + d * r13 / (1 + d * r13);
-    const g = gAA + gBB + 2 * gAB;
-    const t1 = -a * 4 * rA * rB / (r * (1 + d * r13));
-    const t2 = -a * b * om * rA * rB * (
-      (47 / 18 - 7 * dl / 18) * g +
-      (-5 / 2 + dl / 18) * (gAA + gBB) +
-      (11 - dl) / 9 * (rA * gAA / r + rB * gBB / r)
-    );
-    const t3 = -a * b * om * (
-      -2 / 3 * r * r * g +
-      (2 / 3 * r * r - rA * rA) * gBB +
-      (2 / 3 * r * r - rB * rB) * gAA
-    );
-    const cfs = Math.pow(2, 11 / 3) * CF;
-    const t4 = -a * b * om * rA * rB * cfs * (Math.pow(rA, 8 / 3) + Math.pow(rB, 8 / 3));
-    return t1 + t2 + t3 + t4;
+  // Coefficient of the gamma of the spin with density r (the other one has density s)
+  const coef = (r: number, s: number) => {
+    const k = 1 / 9 - delta / 3 + (11 - delta) / 9 * r / rho;
+    const dk = -dDelta / 3 - dDelta / 9 * r / rho;
+    const v = -abw * (r * s * k - s * s);
+    return {
+      v,
+      dr: dlnOmega * v - abw * (s * k + r * s * (dk + (11 - delta) / 9 * s / (rho * rho))),
+      ds: dlnOmega * v - abw * (r * k + r * s * (dk - (11 - delta) / 9 * r / (rho * rho)) - 2 * s),
+    };
   };
+  const cA = coef(rhoA, rhoB), cB = coef(rhoB, rhoA);
+  const cAB = -abw * (ab * (47 - 7 * delta) / 9 - (4 / 3) * rho * rho);
+  const dcAB = (s: number) =>
+    dlnOmega * cAB - abw * (s * (47 - 7 * delta) / 9 - ab * 7 * dDelta / 9 - (8 / 3) * rho);
 
-  const e0 = evalLYP(rhoA, rhoB, gammaAA, gammaBB, gammaAB);
-  // Use one-sided difference when spin density is too small for central difference
-  const vrA = rhoA > h
-    ? (evalLYP(rhoA + h, rhoB, gammaAA, gammaBB, gammaAB) -
-       evalLYP(rhoA - h, rhoB, gammaAA, gammaBB, gammaAB)) / (2 * h)
-    : (evalLYP(rhoA + h, rhoB, gammaAA, gammaBB, gammaAB) - e0) / h;
-  const vrB = rhoB > h
-    ? (evalLYP(rhoA, rhoB + h, gammaAA, gammaBB, gammaAB) -
-       evalLYP(rhoA, rhoB - h, gammaAA, gammaBB, gammaAB)) / (2 * h)
-    : (evalLYP(rhoA, rhoB + h, gammaAA, gammaBB, gammaAB) - e0) / h;
-  const vgAA = (evalLYP(rhoA, rhoB, gammaAA + h, gammaBB, gammaAB) - e0) / h;
-  const vgBB = (evalLYP(rhoA, rhoB, gammaAA, gammaBB + h, gammaAB) - e0) / h;
-  const vgAB = (evalLYP(rhoA, rhoB, gammaAA, gammaBB, gammaAB + h) - e0) / h;
-
-  return { exc: exc_val, vrhoA: vrA, vrhoB: vrB, vgammaAA: vgAA, vgammaBB: vgBB, vgammaAB: vgAB };
+  return {
+    exc: (t1 + t4 + cA.v * gammaAA + cB.v * gammaBB + cAB * gammaAB) / rho,
+    vrhoA: -4 * a * rhoB / (rho * den) + t1 * dlnT1
+      + dlnOmega * t4 - abw * CFs * (rhoB * S + ab * (8 / 3) * rA53)
+      + cA.dr * gammaAA + cB.ds * gammaBB + dcAB(rhoB) * gammaAB,
+    vrhoB: -4 * a * rhoA / (rho * den) + t1 * dlnT1
+      + dlnOmega * t4 - abw * CFs * (rhoA * S + ab * (8 / 3) * rB53)
+      + cA.ds * gammaAA + cB.dr * gammaBB + dcAB(rhoA) * gammaAB,
+    vgammaAA: cA.v, vgammaBB: cB.v, vgammaAB: cAB,
+  };
 }
 
 // ── PBE exchange ──
 function pbeExchange(rhoA: number, rhoB: number,
                      gammaAA: number, gammaBB: number): XCOutput {
   const slater = slaterExchange(rhoA, rhoB);
-  const kappa = 0.8040, mu = 0.2195149727645171;
-
-  let excGGA = 0, vrA = 0, vrB = 0, vgAA = 0, vgBB = 0;
-
-  for (const [rho_s, gamma_ss, isA] of [
-    [rhoA, gammaAA, true], [rhoB, gammaBB, false],
-  ] as [number, number, boolean][]) {
-    if (rho_s < 1e-20) continue;
-    const kf = Math.pow(6 * Math.PI * Math.PI * rho_s, 1 / 3);
-    const s2 = gamma_ss / (4 * rho_s * rho_s * kf * kf);
-    const Fx = 1 + kappa - kappa / (1 + mu * s2 / kappa);
-    const ex_unif = -Math.pow(2, 1 / 3) * CX * Math.pow(rho_s, 1 / 3);
-    const exc_s = rho_s * ex_unif * (Fx - 1); // GGA correction only
-    excGGA += exc_s;
-
-    // Simplified finite-diff derivative for Phase 1
-    const h = 1e-6;
-    const evalPBE_s = (r: number, g: number): number => {
-      if (r < 1e-20) return 0;
-      const k = Math.pow(6 * Math.PI * Math.PI * r, 1 / 3);
-      const ss = g / (4 * r * r * k * k);
-      const F = 1 + kappa - kappa / (1 + mu * ss / kappa);
-      return r * (-Math.pow(2, 1 / 3) * CX * Math.pow(r, 1 / 3)) * (F - 1);
-    };
-    const vr_s = (evalPBE_s(rho_s + h, gamma_ss) - evalPBE_s(rho_s - h, gamma_ss)) / (2 * h);
-    const vg_s = (evalPBE_s(rho_s, gamma_ss + h) - evalPBE_s(rho_s, gamma_ss - h)) / (2 * h);
-
-    if (isA) { vrA = vr_s; vgAA = vg_s; }
-    else { vrB = vr_s; vgBB = vg_s; }
-  }
-
+  const a = pbeExchangeCorrection(rhoA, gammaAA);
+  const b = pbeExchangeCorrection(rhoB, gammaBB);
   const rho = rhoA + rhoB;
   return {
-    exc: rho > 1e-20 ? (slater.exc * rho + excGGA) / rho : 0,
-    vrhoA: slater.vrhoA + vrA,
-    vrhoB: slater.vrhoB + vrB,
-    vgammaAA: vgAA,
-    vgammaBB: vgBB,
+    exc: rho > 1e-20 ? (slater.exc * rho + a.e + b.e) / rho : 0,
+    vrhoA: slater.vrhoA + a.vrho,
+    vrhoB: slater.vrhoB + b.vrho,
+    vgammaAA: a.vgamma,
+    vgammaBB: b.vgamma,
     vgammaAB: 0,
+  };
+}
+
+/** PBE gradient correction to the exchange of one spin (energy per volume) and its derivatives. */
+function pbeExchangeCorrection(rho: number, gamma: number): { e: number; vrho: number; vgamma: number } {
+  if (rho < 1e-20) return { e: 0, vrho: 0, vgamma: 0 };
+  const kappa = 0.8040, mu = 0.2195149727645171;
+  const r13 = Math.cbrt(rho);
+  const pref = -Math.pow(2, 1 / 3) * CX * rho * r13;
+  const kf = Math.cbrt(6 * Math.PI * Math.PI) * r13;
+  const s2PerGamma = 1 / (4 * rho * rho * kf * kf);
+  const s2 = gamma * s2PerGamma;
+  const den = 1 + mu * s2 / kappa;
+  const F1 = mu * s2 / den;          // F_x - 1
+  const dF = mu / (den * den);       // dF_x / ds²
+  return {
+    e: pref * F1,
+    vrho: pref / rho * ((4 / 3) * F1 - (8 / 3) * s2 * dF),
+    vgamma: pref * dF * s2PerGamma,
   };
 }
 
 // ── PBE correlation ──
 function pbeCorrelation(rhoA: number, rhoB: number,
                         gammaAA: number, gammaBB: number, gammaAB: number): XCOutput {
-  // PBE correlation on top of VWN5
+  // PBE correlation on top of VWN5: e = ρ (ε + H), H = γ φ³ ln(1 + (β/γ) T),
+  // T = t² (1 + y) / (1 + y + y²), y = A t²
   const vwn = vwn5Correlation(rhoA, rhoB);
   const rho = rhoA + rhoB;
   if (rho < 1e-20) return vwn;
 
-  const beta_PBE = 0.06672455060314922;
-  const gamma_PBE = 0.031090690869654895;
+  const beta = 0.06672455060314922;
+  const gamma = 0.031090690869654895;
+  const bg = beta / gamma;
 
   const zeta = (rhoA - rhoB) / rho;
-  const phi = 0.5 * ((1 + zeta) > 1e-20 ? Math.pow(1 + zeta, 2 / 3) : 0) +
-              0.5 * ((1 - zeta) > 1e-20 ? Math.pow(1 - zeta, 2 / 3) : 0);
-  const phi3 = phi * phi * phi;
-  const kF = Math.pow(3 * Math.PI * Math.PI * rho, 1 / 3);
-  const ks = Math.sqrt(4 * kF / Math.PI);
-  const t2 = (gammaAA + gammaBB + 2 * gammaAB) / (4 * phi * phi * ks * ks * rho * rho);
+  const zp = 1 + zeta, zm = 1 - zeta;
+  const zp13 = zp > 1e-10 ? Math.cbrt(zp) : 0, zm13 = zm > 1e-10 ? Math.cbrt(zm) : 0;
+  const phi = 0.5 * (zp13 * zp13 + zm13 * zm13);
+  // dφ/dζ; a term is dropped where its spin is empty (it diverges there), as libxc does
+  const dphi = ((zp13 > 0 ? 1 / zp13 : 0) - (zm13 > 0 ? 1 / zm13 : 0)) / 3;
+  const gphi3 = gamma * phi * phi * phi;
+  const ks2 = 4 * Math.cbrt(3 * Math.PI * Math.PI * rho) / Math.PI;
+  const t2PerGamma = 1 / (4 * phi * phi * ks2 * rho * rho);
+  const t2 = Math.max(0, gammaAA + gammaBB + 2 * gammaAB) * t2PerGamma;
 
   // PBE (1996) eq. 8: the exponent is -eps_c^unif / (gamma * phi^3). Dropping phi^3 is
   // invisible for closed shells (phi = 1) but over-binds every spin-polarised density.
-  const A = beta_PBE / gamma_PBE / (Math.exp(-vwn.exc / (gamma_PBE * phi3)) - 1 || 1e-30);
-  const At2 = A * t2;
-  const H = gamma_PBE * phi3 * Math.log(1 + beta_PBE / gamma_PBE * t2 * (1 + At2) / (1 + At2 + At2 * At2));
+  const u = -vwn.exc / gphi3;
+  const em1 = Math.expm1(u) || 1e-30;
+  const A = bg / em1;
+  const y = A * t2;
+  const den = 1 + y + y * y;
+  const T = t2 * (1 + y) / den;
+  const H = gphi3 * Math.log1p(bg * T);
 
-  // Use finite differences for derivatives
-  // evalH returns rho*H (energy per volume) so finite-diff gives correct KS potential
-  const h = 1e-6;
-  const evalH = (rA: number, rB: number, gAA: number, gBB: number, gAB: number): number => {
-    const r = rA + rB;
-    if (r < 1e-20 || rA < 0 || rB < 0) return 0;
-    const vwnE = vwn5Correlation(rA, rB).exc;
-    const z = (rA - rB) / r;
-    const ph = 0.5 * ((1 + z) > 1e-20 ? Math.pow(1 + z, 2 / 3) : 0) +
-               0.5 * ((1 - z) > 1e-20 ? Math.pow(1 - z, 2 / 3) : 0);
-    const ph3 = ph * ph * ph;
-    const kF_ = Math.pow(3 * Math.PI * Math.PI * r, 1 / 3);
-    const ks_ = Math.sqrt(4 * kF_ / Math.PI);
-    const t2_ = (gAA + gBB + 2 * gAB) / (4 * ph * ph * ks_ * ks_ * r * r);
-    const A_ = beta_PBE / gamma_PBE / (Math.exp(-vwnE / (gamma_PBE * ph3)) - 1 || 1e-30);
-    const At2_ = A_ * t2_;
-    const H_ = gamma_PBE * ph3 * Math.log(1 + beta_PBE / gamma_PBE * t2_ * (1 + At2_) / (1 + At2_ + At2_ * At2_));
-    return r * H_; // return rho*H (energy per volume)
-  };
-
-  const H0 = evalH(rhoA, rhoB, gammaAA, gammaBB, gammaAB);
-  const vrA = vwn.vrhoA + (rhoA > h
-    ? (evalH(rhoA + h, rhoB, gammaAA, gammaBB, gammaAB) -
-       evalH(rhoA - h, rhoB, gammaAA, gammaBB, gammaAB)) / (2 * h)
-    : (evalH(rhoA + h, rhoB, gammaAA, gammaBB, gammaAB) - H0) / h);
-  const vrB = vwn.vrhoB + (rhoB > h
-    ? (evalH(rhoA, rhoB + h, gammaAA, gammaBB, gammaAB) -
-       evalH(rhoA, rhoB - h, gammaAA, gammaBB, gammaAB)) / (2 * h)
-    : (evalH(rhoA, rhoB + h, gammaAA, gammaBB, gammaAB) - H0) / h);
-  const vgAA = (evalH(rhoA, rhoB, gammaAA + h, gammaBB, gammaAB) - H0) / h;
-  const vgBB = (evalH(rhoA, rhoB, gammaAA, gammaBB + h, gammaAB) - H0) / h;
-  const vgAB = (evalH(rhoA, rhoB, gammaAA, gammaBB, gammaAB + h) - H0) / h;
+  const dH_dT = beta * phi * phi * phi / (1 + bg * T);
+  const dT_dt2 = (1 + 2 * y) / (den * den);
+  const dT_dA = -t2 * t2 * y * (2 + y) / (den * den);
+  const dA_du = -A * (1 + 1 / em1);                          // u = -ε / (γ φ³)
+  const dH_du = dH_dT * dT_dA * dA_du;
+  const dH_dphi = 3 * H / phi - dH_dT * dT_dt2 * 2 * t2 / phi - 3 * u / phi * dH_du;
+  // ρ ∂H/∂ρσ: t² ∝ ρ^(-7/3) at fixed ζ; ρ ∂ε/∂ρσ = v - ε; ρ ∂ζ/∂ρα = 1 - ζ, ρ ∂ζ/∂ρβ = -(1 + ζ)
+  const common = H - dH_dT * dT_dt2 * (7 / 3) * t2;
+  const vH = (v: number, dz: number) => common - dH_du * (v - vwn.exc) / gphi3 + dH_dphi * dphi * dz;
+  const vg = rho * dH_dT * dT_dt2 * t2PerGamma;
 
   return {
     exc: vwn.exc + H,
-    vrhoA: vrA, vrhoB: vrB,
-    vgammaAA: vgAA, vgammaBB: vgBB, vgammaAB: vgAB,
+    vrhoA: vwn.vrhoA + vH(vwn.vrhoA, zm),
+    vrhoB: vwn.vrhoB + vH(vwn.vrhoB, -zp),
+    vgammaAA: vg, vgammaBB: vg, vgammaAB: 2 * vg,
   };
 }
 

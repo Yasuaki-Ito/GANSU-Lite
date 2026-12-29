@@ -178,6 +178,7 @@ export function computeVxcGradient(
   const nAtom = atoms.length;
   const grad = new Float64Array(3 * nAtom);
   const needGrad = functional.type !== 'LDA';
+  const needTau = functional.type === 'meta-GGA';
   const shellNorms = buildShellNormCache(shells);
 
   for (const gp of grid) {
@@ -188,6 +189,7 @@ export function computeVxcGradient(
     // Compute density and gradient at this grid point
     let rho = 0;
     let gradAx = 0, gradAy = 0, gradAz = 0;
+    let tau2 = 0; // Σ P_μν ∇φ_μ·∇φ_ν = 2τ
     for (let ii = 0; ii < nsig; ii++) {
       const mu = sigIdx[ii];
       const phiMu = phi[mu];
@@ -202,10 +204,11 @@ export function computeVxcGradient(
           gradAx += D * (dxMu * phi[nu] + phiMu * dphi[nu]);
           gradAy += D * (dyMu * phi[nu] + phiMu * dphi[nbasis + nu]);
           gradAz += D * (dzMu * phi[nu] + phiMu * dphi[2 * nbasis + nu]);
+          if (needTau) tau2 += D * (dxMu * dphi[nu] + dyMu * dphi[nbasis + nu] + dzMu * dphi[2 * nbasis + nu]);
         }
       }
     }
-    if (rho < 1e-12) continue;
+    if (rho < 1e-10) continue; // same cutoff as the V_xc matrix
 
     // RKS: split spin (closed-shell)
     const rhoA = rho * 0.5;
@@ -222,6 +225,7 @@ export function computeVxcGradient(
 
     const inp: XCInput = { rhoA, rhoB };
     if (needGrad) { inp.gammaAA = gAA; inp.gammaBB = gBB; inp.gammaAB = gAB; }
+    if (needTau) { inp.tauA = tau2 * 0.25; inp.tauB = inp.tauA; }
     const xcOut = functional.evaluate(inp);
 
     // Build f-vectors used for gradient assembly
@@ -255,6 +259,7 @@ export function computeVxcGradient(
     // So the scaling is consistent.
 
     const w = gp.weight;
+    const Vtau = needTau ? (xcOut.vtauA ?? 0) : 0;
     const Vrho = vRhoA;  // = vRhoB for closed shell, used with closed-shell P (which has factor 2)
     const fxX = fAx, fxY = fAy, fxZ = fAz;  // = fBx etc. for closed shell
 
@@ -314,6 +319,13 @@ export function computeVxcGradient(
           grad[3 * A + 1] += c1 * (ddx_y * phiNu + dyMu * (fxX * dxNu + fxY * dyNu + fxZ * dzNu));
           // For z-direction gradient
           grad[3 * A + 2] += c1 * (ddx_z * phiNu + dzMu * (fxX * dxNu + fxY * dyNu + fxZ * dzNu));
+        }
+        // meta-GGA part: ½ V^τ · Σ_{d'} ∂²_{d,d'} φ_μ · ∂_{d'} φ_ν
+        if (needTau) {
+          const ct = -D * w * Vtau;
+          grad[3 * A + 0] += ct * (dxxMu * dxNu + dxyMu * dyNu + dxzMu * dzNu);
+          grad[3 * A + 1] += ct * (dxyMu * dxNu + dyyMu * dyNu + dyzMu * dzNu);
+          grad[3 * A + 2] += ct * (dxzMu * dxNu + dyzMu * dyNu + dzzMu * dzNu);
         }
       }
     }

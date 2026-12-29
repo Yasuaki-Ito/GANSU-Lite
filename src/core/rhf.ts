@@ -66,6 +66,10 @@ export class RHF extends HF {
 
   get riData(): RIData | undefined { return this._riData; }
 
+  protected allDensities(): Matrix[] | null {
+    return [this.densityMatrix];
+  }
+
   protected setInitialDensity(P: Matrix) {
     this.densityMatrix = P;
   }

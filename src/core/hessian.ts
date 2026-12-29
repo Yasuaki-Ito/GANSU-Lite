@@ -102,7 +102,7 @@ export async function computeNumericalHessian(
       );
       rhf.setRIData(riData);
     }
-    await rhf.solve({ eriBackend: 'auto' });
+    await rhf.solve({ eriBackend: 'auto', tightConvergence: true });
     const nocc = mol.numAlphaSpins;
     const dftCtx = (dftConfig && rhf.xcFunctional && rhf.grid)
       ? { functional: rhf.xcFunctional, grid: rhf.grid }

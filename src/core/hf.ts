@@ -20,6 +20,8 @@ export interface SCFCallbacks {
   onProgress?: (message: string) => void;
   onPhase?: (phase: string, status: 'start' | 'done') => void;
   eriBackend?: EriBackend;
+  /** Converge the density as well, not only the energy (for finite differences of gradients). */
+  tightConvergence?: boolean;
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
 }
@@ -329,6 +331,11 @@ export abstract class HF {
     return null;
   }
 
+  /** The density matrices, for the tight convergence test. */
+  protected allDensities(): Matrix[] | null {
+    return this.spinDensities();
+  }
+
   /** Run the SCF procedure */
   async solve(callbacks?: SCFCallbacks): Promise<number> {
     if (callbacks?.eriBackend) this.eriBackend = callbacks.eriBackend;
@@ -388,9 +395,10 @@ export abstract class HF {
 
       // RMS change of the spin densities; stationary energy alone is not enough where the
       // spins can still move against each other
-      const densities = this.spinDensities();
+      const densities = this.spinDensities() ?? (callbacks?.tightConvergence ? this.allDensities() : null);
+      const densityTol = callbacks?.tightConvergence ? 1e-7 : Math.sqrt(this.convergenceThreshold);
       const densityConverged = !densities ||
-        (prevDensities !== null && rmsChange(densities, prevDensities) < Math.sqrt(this.convergenceThreshold));
+        (prevDensities !== null && rmsChange(densities, prevDensities) < densityTol);
       prevDensities = densities;
 
       // Switch to target grid when close to convergence (DFT only)
