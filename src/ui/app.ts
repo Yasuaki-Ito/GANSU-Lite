@@ -1067,7 +1067,7 @@ export function initApp(root: HTMLElement) {
       } : undefined;
 
       const theoryLabel = isDFT ? `${functionalGroup.value}/${method === 'RHF' ? 'RKS' : 'UKS'}` : method;
-      const eriLabel = eriMethod === 'ri' ? 'RI' : eriMethod === 'auto' ? 'Auto' : eriBackend;
+      const eriLabel = eriMethod === 'ri' ? 'RI' : eriMethod === 'auto' ? 'Auto' : 'Stored';
       log(`Theory: ${theoryLabel}  Basis: ${basisName}  Charge: ${charge}  Mult: ${multiplicity}  Guess: ${initialGuess.toUpperCase()}  ERI: ${eriLabel}  SCF: ${scfAccelMethod.toUpperCase()}${isDFT ? `  Grid: ${gridGroup.value}` : ''}${runMP2 ? '  +MP2' : ''}${runMP3 ? '  +MP3' : ''}${runCCSD ? '  +CCSD' : ''}${runCIS ? `  +${isDFT ? 'TDDFT' : 'CIS'}(${excitedTriplet ? 'T' : 'S'})` : ''}${runADC2 ? '  +ADC(2)' : ''}${runGradient ? '  +Grad' : ''}${runHessian ? '  +Hessian' : ''}`, 'progress');
 
       // Load basis set GBS text (needed for both worker and main-thread)
@@ -1158,7 +1158,7 @@ export function initApp(root: HTMLElement) {
 
       // Web Worker; if it cannot run, the same job on the main thread
       const cisOpts = runCIS ? { runCIS: true, excitedTriplet, cisNStates, fullCasida } : undefined;
-      let ri: WorkerRequest['ri'];
+      let ri: WorkerRequest['ri'] = eriMethod === 'stored' ? false : undefined;
       if (useRI) {
         const auxGBS = auxBasisMode === 'optimized' ? await loadAuxGBS(basisName) : null;
         if (auxBasisMode === 'optimized' && !auxGBS) {

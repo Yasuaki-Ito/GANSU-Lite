@@ -69,7 +69,8 @@ export interface HessianResult {
 
 /** Compute the Hessian by central finite differences of the analytic gradient.
  *  For N atoms, requires 6N SCF+gradient evaluations.
- *  When dftConfig is provided, uses RKS gradient (analytic). */
+ *  When dftConfig is provided, uses RKS gradient (analytic), with RI-J for pure
+ *  functionals unless riJ is false. */
 export async function computeNumericalHessian(
   atomicNumbers: number[],
   refCoords: Float64Array,
@@ -78,6 +79,7 @@ export async function computeNumericalHessian(
   h: number = 1e-3,
   onProgress?: (msg: string) => void,
   dftConfig?: DFTConfig,
+  riJ = true,
 ): Promise<HessianResult> {
   const nAtom = atomicNumbers.length;
   const n3 = 3 * nAtom;
@@ -92,7 +94,7 @@ export async function computeNumericalHessian(
     const mol = new Molecular(atoms, basis, charge);
     const rhf = buildHF(mol, 'RHF', dftConfig) as RHF;
     // For pure DFT, set up RI-J auxiliary basis (matches main worker path)
-    if (rhf.xcFunctional && rhf.xcFunctional.exactExchangeFraction === 0) {
+    if (riJ && rhf.xcFunctional && rhf.xcFunctional.exactExchangeFraction === 0) {
       const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
       const auxBasis = defaultAuxBasis(basis, elementNames);
       const riData = await RIData.build(
@@ -268,6 +270,7 @@ export async function computeHessianAuto(
   h: number = 5e-4,
   onProgress?: (msg: string) => void,
   dftConfig?: DFTConfig,
+  riJ = true,
 ): Promise<HessianResult> {
   const nAtom = atomicNumbers.length;
   // Estimate nbasis to choose method
@@ -281,7 +284,7 @@ export async function computeHessianAuto(
 
   if (dftConfig) {
     onProgress?.(`Numerical KS (${nAtom} atoms, ${nbasis} basis, ${dftConfig.functional})`);
-    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress, dftConfig);
+    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress, dftConfig, riJ);
   } else if (nbasis >= 20) {
     onProgress?.(`Analytical (${nAtom} atoms, ${nbasis} basis)`);
     return computeAnalyticalHessianFull(atomicNumbers, refCoords, basis, charge, onProgress);

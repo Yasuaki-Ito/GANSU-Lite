@@ -60,8 +60,11 @@ export interface WorkerRequest {
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
   dftConfig?: DFTConfig;
-  /** Density fitting chosen by the user. Without auxGBS the default auxiliary basis is used. */
-  ri?: { auxGBS?: string; auxName?: string };
+  /**
+   * Density fitting chosen by the user. Without auxGBS the default auxiliary basis is used.
+   * false: stored 4-center ERIs throughout. Left out: RI-J for pure functionals only.
+   */
+  ri?: { auxGBS?: string; auxName?: string } | false;
 }
 
 export interface WorkerProgress {
@@ -153,7 +156,7 @@ function ccsdDetailFromMsg(msg: string): string {
 
 /** Build the density-fitting data, reporting the three stages as steps. */
 async function setupRI(
-  ri: NonNullable<WorkerRequest['ri']>, mol: Molecular, basisSet: BasisSet, post: (msg: WorkerResponse) => void,
+  ri: Exclude<WorkerRequest['ri'], false | undefined>, mol: Molecular, basisSet: BasisSet, post: (msg: WorkerResponse) => void,
 ): Promise<RIData> {
   const progress = (message: string) => post({ type: 'progress', message });
   let auxBasis: BasisSet;
@@ -237,7 +240,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     // Auto RI-J for pure DFT (no HF exchange): skip expensive full ERI computation
     // (TDDFT transforms the 4-center ERIs, so it needs them stored)
     const isPureDFT = hf.xcFunctional && hf.xcFunctional.exactExchangeFraction === 0;
-    if (isPureDFT && !runCIS && !ri) {
+    if (isPureDFT && !runCIS && ri === undefined) {
       const elementNames = [...new Set(mol.atoms.map(a => atomicNumberToElementName(a.atomicNumber)))];
       post({ type: 'progress', message: `RI-J: auxiliary basis (${defaultAuxBasisName(elementNames)})` });
       const auxBasis = defaultAuxBasis(basisSet, elementNames);
@@ -459,7 +462,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
 
       if (runHessian) {
         post({ type: 'step', id: 'hessian', status: 'start' });
-        if (riData) {
+        if (riData && !isPureDFT) {
           post({ type: 'progress', message: 'Note: the Hessian is computed without RI.' });
         }
         const refCoords = new Float64Array(3 * mol.atoms.length);
@@ -471,7 +474,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         const hessResult = await computeHessianAuto(
           mol.atoms.map(a => a.atomicNumber), refCoords, basisSet, charge, 5e-4,
           (msg) => post({ type: 'progress', message: msg }),
-          dftConfig,
+          dftConfig, ri !== false,
         );
         frequencies = hessResult.frequencies;
         irIntensities = hessResult.intensities;
