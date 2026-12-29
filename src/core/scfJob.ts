@@ -440,13 +440,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       if (runGradient) {
         post({ type: 'step', id: 'gradient', status: 'start' });
         const isDFTGrad = !!(hf.xcFunctional && hf.grid);
-        const isRSHGrad = !!hf.xcFunctional?.rangeSeparation;
         post({ type: 'progress', message: `Computing nuclear gradient${isDFTGrad ? ' (KS analytic)' : ''}...` });
         if (riData) {
           post({ type: 'progress', message: 'Note: the gradient uses exact 4-center integral derivatives with the RI density.' });
-        }
-        if (isRSHGrad) {
-          post({ type: 'progress', message: 'Note: range-separated long-range exchange gradient is not yet implemented; force may have small inaccuracy.' });
         }
         const gradResult = computeRHFGradient(
           mol.primitiveShells, mol.atoms, mol.cgtoNormalizationFactors,

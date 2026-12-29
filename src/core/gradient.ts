@@ -12,9 +12,9 @@
 import type { Atom, PrimitiveShell } from './types';
 import { ANGULAR_MOMENTUMS, shellTypeToNumBasis } from './constants';
 import { eCoefficients, primitiveNorm } from './integrals1e';
-import { boysAll } from './boys';
+import { boysAll, boysAllOmega } from './boys';
 import { Matrix } from '../linalg/matrix';
-import type { XCFunctional } from './xcFunctional';
+import type { RangeSeparation, XCFunctional } from './xcFunctional';
 import type { GridPoint } from './grid';
 import { computeVxcGradient } from './xcGradient';
 
@@ -351,12 +351,18 @@ function kineticDeriv(
  *  dE_2e/dR = 0.5 Σ_μνλσ Γ_μνλσ d(μν|λσ)/dR
  *  where Γ_μνλσ = D_μν D_λσ − 0.5 D_μλ D_νσ (for RHF)
  *
+ *  hfFraction scales the exchange part. A range-separated hybrid adds the exchange
+ *  −0.5 β D_μλ D_νσ with the erf(ωr)/r operator.
+ *
  *  Uses bra-ket symmetry (AB|CD) = (CD|AB) to halve computation.
  *  Computes explicit derivatives for all 4 centers (A, B, C, D). */
 export function twoElectronGradient(
   shells: PrimitiveShell[], norms: number[], n: number, D: Matrix,
   hfFraction: number = 1.0,
+  rangeSep?: RangeSeparation,
 ): Float64Array {
+  const omega = rangeSep?.omega ?? 0;
+  const betaLR = omega > 0 ? rangeSep!.beta : 0;
   let nAtom = 0;
   for (const ps of shells) if (ps.atomIndex >= nAtom) nAtom = ps.atomIndex + 1;
   const grad = new Float64Array(3 * nAtom);
@@ -390,7 +396,9 @@ export function twoElectronGradient(
 
                   const gamma = D.get(mu, nu) * D.get(lam, sig)
                     - hfFraction * 0.5 * D.get(mu, lam) * D.get(nu, sig);
-                  if (Math.abs(gamma) < 1e-15) continue;
+                  const gammaLR = betaLR === 0 ? 0
+                    : -betaLR * 0.5 * D.get(mu, lam) * D.get(nu, sig);
+                  if (Math.abs(gamma) < 1e-15 && Math.abs(gammaLR) < 1e-15) continue;
 
                   for (const pA of gA.prims) {
                     const nA = primitiveNorm(pA.exponent, lxa, lya, lza);
@@ -431,7 +439,16 @@ export function twoElectronGradient(
                           const eta = p * q / (p + q);
                           const maxN = lxa + lya + lza + lxb + lyb + lzb + lxc + lyc + lzc + lxd + lyd + lzd;
 
-                          const boys = boysAll(maxN + 1, eta * (RPQx * RPQx + RPQy * RPQy + RPQz * RPQz));
+                          const T = eta * (RPQx * RPQx + RPQy * RPQy + RPQz * RPQz);
+                          const boys = boysAll(maxN + 1, T);
+                          let weight = gamma;
+                          if (gammaLR !== 0) {
+                            // The integral is linear in the Boys functions: mix both operators
+                            // here with their density factors, and use weight 1 below.
+                            const boysLR = boysAllOmega(maxN + 1, T, eta, omega);
+                            for (let m = 0; m < boys.length; m++) boys[m] = gamma * boys[m] + gammaLR * boysLR[m];
+                            weight = 1;
+                          }
                           computeR(maxN + 1, eta, RPQx, RPQy, RPQz, boys);
 
                           const ExCD = eCoefficients(lxc, lxd, q, Qx - Cx, Qx - DDx);
@@ -492,7 +509,7 @@ export function twoElectronGradient(
                               }
 
                           // d/dD via 4-center TI: d/dD = -(d/dA + d/dB + d/dC)
-                          const w = 0.5 * braKetSym * gamma * primCoeff * pre2e;
+                          const w = 0.5 * braKetSym * weight * primCoeff * pre2e;
                           const atomA = pA.atomIndex, atomB = pB.atomIndex;
                           const atomC = pC.atomIndex, atomD = pD.atomIndex;
                           grad[3 * atomA]     += w * gAx;
@@ -861,10 +878,10 @@ export function computeRHFGradient(
     ? oneElectronGradient(shells, atoms, norms, n, D, W, components)
     : new Float64Array(3 * nAt);
   // For DFT (KS), exchange in the 2e term is scaled by exact-exchange fraction
-  // (hfFraction=0 for pure DFT skips Coulomb-only formation of K). For RSH, the
-  // long-range exchange portion (β K_LR) is currently not included — deferred.
+  // (hfFraction=0 for pure DFT skips Coulomb-only formation of K); a range-separated
+  // hybrid adds the long-range exchange β K_LR.
   const hfFrac = dftCtx ? dftCtx.functional.exactExchangeFraction : 1.0;
-  const twoEl = components.twoEl ? twoElectronGradient(shells, norms, n, D, hfFrac) : new Float64Array(3 * nAt);
+  const twoEl = components.twoEl ? twoElectronGradient(shells, norms, n, D, hfFrac, dftCtx?.functional.rangeSeparation) : new Float64Array(3 * nAt);
 
   // V_xc gradient (DFT only)
   let xc: Float64Array | undefined;

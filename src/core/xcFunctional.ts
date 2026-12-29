@@ -666,49 +666,71 @@ function makeB3LYP(): XCFunctional {
 
 // ── Range-Separated Hybrids ──
 
-/** Iikura-Tsuneda-Yanai-Hirao (2001) short-range LDA exchange attenuation factor.
- *  F^SR(a) gives the fraction of LDA exchange in the SHORT-range region only.
- *  a = ω / (2 k_F),   k_F = (3π²ρ)^(1/3) */
-function lsdaSRfactor(rho: number, omega: number): number {
-  if (rho < 1e-20 || omega <= 0) return 1.0; // degenerate to full
-  const kF = Math.pow(3 * Math.PI * Math.PI * rho, 1 / 3);
-  const a = omega / (2 * kF);
-  if (a > 50) return 0; // a→∞ limit: SR part vanishes
-  // Iikura formula: F^SR(a) = 1 - (8/3) a [√π·erf(1/(2a)) + (2a - 4a³) exp(-1/(4a²)) - 3a + 4a³]
-  const erf_inv2a = lsdaErf(1 / (2 * a));
-  const exp_inv4a2 = Math.exp(-1 / (4 * a * a));
-  const inner = Math.sqrt(Math.PI) * erf_inv2a + (2 * a - 4 * a * a * a) * exp_inv4a2 - 3 * a + 4 * a * a * a;
-  let F = 1 - (8 / 3) * a * inner;
-  if (F < 0) F = 0;
-  if (F > 1) F = 1;
-  return F;
+/** erf(x)·√π for x ≥ 0, by the all-positive series 2 e^{-x²} Σ 2ⁿ x^(2n+1) / (2n+1)!! */
+function sqrtPiErf(x: number): number {
+  if (x > 6) return Math.sqrt(Math.PI);
+  let term = x, sum = x;
+  for (let n = 1; term > 1e-17 * sum; n++) {
+    term *= 2 * x * x / (2 * n + 1);
+    sum += term;
+  }
+  return 2 * Math.exp(-x * x) * sum;
 }
 
-/** erf via Abramowitz-Stegun 7.1.26 (max error 1.5e-7), local copy to avoid import */
-function lsdaErf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const t = 1 / (1 + 0.3275911 * Math.abs(x));
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return sign * y;
+/** Iikura-Tsuneda-Yanai-Hirao (2001) short-range LDA exchange attenuation factor
+ *  F^SR(a), the fraction of LDA exchange in the SHORT-range region, and dF/dρ.
+ *    F = 1 - (8/3) a [√π·erf(1/(2a)) + (2a - 4a³) exp(-1/(4a²)) - 3a + 4a³]
+ *    a = ω / (2 k_F),   k_F = (3π²ρ)^(1/3) */
+function lsdaSRfactor(rho: number, omega: number): { F: number; dF: number } {
+  const kF = Math.pow(3 * Math.PI * Math.PI * rho, 1 / 3);
+  const a = omega / (2 * kF);
+  const u = 1 / (2 * a);
+  let F: number, aDeriv: number; // aDeriv = a · dF/da
+  if (u < 1) {
+    // Low density: the closed form cancels badly, so expand in u² (leading term u²/9)
+    F = 0; aDeriv = 0;
+    let pow = 1, fact = 1; // (-u²)^k, k!
+    for (let k = 1; k <= 18; k++) {
+      pow *= -u * u;
+      fact *= k;
+      const c = (1 / (2 * k + 1) - 1 / (2 * (k + 1)) - 1 / (4 * (k + 1) * (k + 2))) / fact;
+      F -= (8 / 3) * c * pow;
+      aDeriv += (8 / 3) * c * pow * 2 * k;
+    }
+  } else {
+    const spErf = sqrtPiErf(u);
+    const e = Math.exp(-u * u);
+    const a3 = a * a * a;
+    F = 1 - (8 / 3) * a * (spErf + (2 * a - 4 * a3) * e - 3 * a + 4 * a3);
+    aDeriv = -(8 / 3) * a * (spErf + (2 * a - 16 * a3) * e - 6 * a + 16 * a3);
+  }
+  return { F, dF: -aDeriv / (3 * rho) }; // a ∝ ρ^(-1/3)
+}
+
+/** Attenuate an exchange functional: ε → F^SR(ρ)·ε, with the potentials as the exact
+ *  derivatives of ρ·F·ε (F depends on the density, so dF/dρ contributes).
+ *  The total density is used in F for both spins (simplification). */
+function attenuateSR(full: XCOutput, rho: number, omega: number): XCOutput {
+  if (rho < 1e-20 || omega <= 0) return full;
+  const { F, dF } = lsdaSRfactor(rho, omega);
+  const v = rho * full.exc * dF;
+  return {
+    exc: full.exc * F,
+    vrhoA: full.vrhoA * F + v,
+    vrhoB: full.vrhoB * F + v,
+    vgammaAA: (full.vgammaAA ?? 0) * F,
+    vgammaBB: (full.vgammaBB ?? 0) * F,
+  };
 }
 
 /** Short-range Slater exchange (per-electron). */
 function slaterExchangeSR(rhoA: number, rhoB: number, omega: number): XCOutput {
-  const slater = slaterExchange(rhoA, rhoB);
-  const rho = rhoA + rhoB;
-  if (rho < 1e-20 || omega <= 0) return slater;
-  // Use total density for the attenuation factor (simplification).
-  const F = lsdaSRfactor(rho, omega);
-  return {
-    exc: slater.exc * F,
-    vrhoA: slater.vrhoA * F,
-    vrhoB: slater.vrhoB * F,
-  };
+  return attenuateSR(slaterExchange(rhoA, rhoB), rhoA + rhoB, omega);
 }
 
 /** Short-range B88 GGA exchange (lite implementation).
  *  Applies the LDA SR attenuation factor F^SR_LDA(ρ, ω) uniformly to the full B88
- *  exchange (energy density and all derivatives). This is the "lite" approach
+ *  exchange (energy density, with consistent derivatives). This is the "lite" approach
  *  used in several simplified RSH implementations — it captures the main range
  *  separation effect on the GGA correction without requiring the full
  *  Henderson-Janesko-Scuseria / Akinaga-Ten-no s-dependent attenuation.
@@ -721,20 +743,8 @@ function slaterExchangeSR(rhoA: number, rhoB: number, omega: number): XCOutput {
 function b88ExchangeSR(
   rhoA: number, rhoB: number, gammaAA: number, gammaBB: number, omega: number,
 ): XCOutput {
-  const b88 = b88Exchange(rhoA, rhoB, gammaAA, gammaBB);
-  const rho = rhoA + rhoB;
-  if (rho < 1e-20 || omega <= 0) return b88;
-  const F = lsdaSRfactor(rho, omega);
-  return {
-    exc: b88.exc * F,
-    vrhoA: b88.vrhoA * F,
-    vrhoB: b88.vrhoB * F,
-    vgammaAA: (b88.vgammaAA ?? 0) * F,
-    vgammaBB: (b88.vgammaBB ?? 0) * F,
-  };
+  return attenuateSR(b88Exchange(rhoA, rhoB, gammaAA, gammaBB), rhoA + rhoB, omega);
 }
-
-
 
 /** CAM-B3LYP (Yanai-Tew-Handy 2004): α=0.19, β=0.46, ω=0.33.
  *  Implementation: HF range-split correctly + SR-LDA attenuation of LDA exchange
