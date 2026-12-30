@@ -6,7 +6,7 @@
 
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
+import { Molecular, betaToAlphaFor } from './core/molecular';
 import { theorySelectHTML, buildHFOrDFT, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { computeMullikenCharges, computeDipoleMoment } from './core/properties';
@@ -297,7 +297,7 @@ function render(): void {
 async function computeMol(mol: MolDef): Promise<ChargeResult> {
   const basis = await loadBasis('STO-3G');
   const atoms = parseXYZ(mol.xyz);
-  const betaToAlpha = Math.floor((mol.mult - 1) / 2);
+  const betaToAlpha = betaToAlphaFor(atoms, mol.charge, mol.mult);
   const molecular = new Molecular(atoms, basis, mol.charge, betaToAlpha);
 
   const t0 = performance.now();

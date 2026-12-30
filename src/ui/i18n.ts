@@ -450,6 +450,8 @@ const translations: Record<Lang, Record<string, string>> = {
     'opt.postHF': 'Post-HF',
     'opt.charge': 'Charge',
     'opt.mult': 'Multiplicity',
+    'opt.badMult': 'Multiplicity {m} is impossible for {n} electrons. An even number of electrons needs an odd multiplicity (1, 3, …), an odd number an even one (2, 4, …).',
+    'opt.rhfOpenShell': 'RHF/RKS only handles closed shells (multiplicity 1), but multiplicity {m} is set. Switch RHF off and use UHF.',
 
     // ── Walsh Diagram page ──
     'walsh.title': 'GANSU Lite &mdash; Walsh Diagram',
@@ -1122,6 +1124,8 @@ const translations: Record<Lang, Record<string, string>> = {
     'opt.postHF': 'Post-HF',
     'opt.charge': '電荷',
     'opt.mult': 'スピン多重度',
+    'opt.badMult': '電子 {n} 個では多重度 {m} になりません。電子が偶数なら多重度は奇数（1, 3, …）、奇数なら偶数（2, 4, …）です。',
+    'opt.rhfOpenShell': 'RHF/RKS は閉殻（多重度 1）専用ですが、多重度が {m} になっています。RHF を外して UHF を使ってください。',
 
     // ── Walsh ダイアグラム ──
     'walsh.title': 'GANSU Lite &mdash; Walsh \u30c0\u30a4\u30a2\u30b0\u30e9\u30e0',

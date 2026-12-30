@@ -6,7 +6,7 @@
 
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
+import { Molecular, betaToAlphaFor } from './core/molecular';
 import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
@@ -197,9 +197,9 @@ async function runConvergence(): Promise<void> {
   done = false;
   render();
 
-  const betaToAlpha = Math.floor((selectedMol.mult - 1) / 2);
   const startTime = performance.now();
   const atoms = parseXYZ(selectedMol.xyz);
+  const betaToAlpha = betaToAlphaFor(atoms, selectedMol.charge, selectedMol.mult);
 
   const isDFT = theoryChoice !== 'HF';
   for (let i = 0; i < BASIS_LIST.length; i++) {

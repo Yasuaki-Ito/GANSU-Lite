@@ -33,7 +33,7 @@ export class RHF extends HF {
       atoms, primitiveShells, shellTypeInfos, atomToBasisRange, normFactors);
 
     if (numAlphaSpins !== numBetaSpins) {
-      throw new Error('RHF requires equal alpha and beta electrons');
+      throw new Error('RHF and RKS need a closed shell (as many alpha as beta electrons): use UHF or ROHF');
     }
   }
 

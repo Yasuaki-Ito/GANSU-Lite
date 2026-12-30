@@ -2,7 +2,7 @@
 
 import { parseXYZ } from '../core/parseXYZ';
 import { BasisSet } from '../core/basisSet';
-import { Molecular } from '../core/molecular';
+import { Molecular, betaToAlphaFor, countElectrons, isMultiplicityPossible } from '../core/molecular';
 import type { HFMethod } from '../core/builder';
 import { RHF } from '../core/rhf';
 import { UHF } from '../core/uhf';
@@ -32,7 +32,7 @@ class WorkerUnavailableError extends Error {
 interface SampleMolecule {
   xyz: string;
   charge: number;
-  /** Optional spin multiplicity (2S+1). If unset, resolved from ATOMIC_GROUND_MULT for single atoms, else kept at user's current selection. */
+  /** Optional spin multiplicity (2S+1). If unset, resolved from ATOMIC_GROUND_MULT for single atoms, else the lowest possible one. */
   mult?: number;
 }
 
@@ -524,7 +524,45 @@ export function initApp(root: HTMLElement) {
       xyzError.style.display = 'none';
     }
     renderMoleculePreview(molPreview, text);
+    syncMult();
     updateMultPreview();
+  }
+
+  function selectButton(group: typeof multGroup, attr: string, value: string) {
+    for (const b of group.btns) b.classList.toggle('active', b.dataset[attr] === value);
+    group.value = value;
+  }
+
+  let autoUHF = false; // UHF was switched on by an open shell, not by the user
+  /** RHF cannot do open shells: use UHF for those, and go back once the shell is closed */
+  function matchMethodToMult() {
+    const open = multGroup.value !== '1';
+    if (open && methodGroup.value === 'RHF') {
+      selectButton(methodGroup, 'method', 'UHF');
+      autoUHF = true;
+    } else if (!open && autoUHF) {
+      if (methodGroup.value === 'UHF') selectButton(methodGroup, 'method', 'RHF');
+      autoUHF = false;
+    }
+  }
+
+  /** Offer only the multiplicities the electrons can have, and leave an impossible one */
+  function syncMult() {
+    let nElec: number;
+    try {
+      nElec = countElectrons(parseXYZ(xyzInput.value.trim()), parseInt(chargeGroup.value, 10) || 0);
+    } catch {
+      return; // being edited
+    }
+    const possible: string[] = [];
+    for (const b of multGroup.btns) {
+      const ok = isMultiplicityPossible(nElec, Number(b.dataset.mult));
+      b.disabled = !ok;
+      b.classList.toggle('unsupported', !ok);
+      if (ok) possible.push(b.dataset.mult!);
+    }
+    if (possible.length > 0 && !possible.includes(multGroup.value)) selectButton(multGroup, 'mult', possible[0]);
+    matchMethodToMult();
   }
 
   /** Update the α/β preview + validate (electrons, mult) consistency. */
@@ -535,11 +573,7 @@ export function initApp(root: HTMLElement) {
     if (!text) { previewEl.textContent = ''; previewEl.className = 'mult-preview'; return; }
     let nElec: number;
     try {
-      const atoms = parseXYZ(text);
-      let totalZ = 0;
-      for (const a of atoms) totalZ += a.atomicNumber;
-      const charge = parseInt(chargeGroup.value, 10) || 0;
-      nElec = totalZ - charge;
+      nElec = countElectrons(parseXYZ(text), parseInt(chargeGroup.value, 10) || 0);
     } catch {
       previewEl.textContent = '';
       previewEl.className = 'mult-preview';
@@ -552,8 +586,7 @@ export function initApp(root: HTMLElement) {
     }
     const mult = parseInt(multGroup.value, 10) || 1;
     const nUnpaired = mult - 1;
-    // Validity: (nElec - nUnpaired) must be even and >= 0
-    if (nElec < nUnpaired || (nElec - nUnpaired) % 2 !== 0) {
+    if (!isMultiplicityPossible(nElec, mult)) {
       previewEl.textContent = `\u26a0 ${nElec} electrons cannot be a ${multName(mult)} (mult ${mult})`;
       previewEl.className = 'mult-preview error';
       return;
@@ -595,9 +628,9 @@ export function initApp(root: HTMLElement) {
     return bs;
   }
   const theoryGroup = initToggleGroup('theory-toggles', 'theory', 'hf', () => { updateTheoryUI(); syncDispersion(); updatePostHFButtons(); updateCasidaVisibility(postHFGroup.value); });
-  const methodGroup = initToggleGroup('method-toggles', 'method', 'RHF', () => updatePostHFButtons());
-  const chargeGroup = initToggleGroup('charge-toggles', 'charge', '0', () => { updatePostHFButtons(); updateMultPreview(); });
-  const multGroup = initToggleGroup('mult-toggles', 'mult', '1', () => { updatePostHFButtons(); updateMultPreview(); });
+  const methodGroup = initToggleGroup('method-toggles', 'method', 'RHF', () => { autoUHF = false; updatePostHFButtons(); });
+  const chargeGroup = initToggleGroup('charge-toggles', 'charge', '0', () => { syncMult(); updatePostHFButtons(); updateMultPreview(); });
+  const multGroup = initToggleGroup('mult-toggles', 'mult', '1', () => { matchMethodToMult(); updatePostHFButtons(); updateMultPreview(); });
   let autoD2 = false; // D2 was switched on by choosing ωB97X-D, not by the user
   const dispersionGroup = initToggleGroup('dispersion-toggles', 'disp', 'none', () => { autoD2 = false; });
   /** ωB97X-D is defined with its D2 term: select it with the functional, and undo that afterwards. */
@@ -751,28 +784,13 @@ export function initApp(root: HTMLElement) {
       const chargeBtn = chargeGroup.container.querySelector<HTMLButtonElement>(`[data-charge="${mol.charge}"]`);
       if (chargeBtn) { chargeBtn.classList.add('active'); chargeGroup.value = String(mol.charge); }
 
-      // Resolve multiplicity: explicit > single-atom ground state > keep current
-      let targetMult: number | null = mol.mult ?? null;
-      if (targetMult === null) {
-        const parsed = parseXYZ(mol.xyz);
-        if (parsed.length === 1) {
-          targetMult = ATOMIC_GROUND_MULT[parsed[0].atomicNumber] ?? null;
-        }
-      }
-      if (targetMult !== null) {
-        for (const b of multGroup.btns) b.classList.remove('active');
-        const multBtn = multGroup.container.querySelector<HTMLButtonElement>(`[data-mult="${targetMult}"]`);
-        if (multBtn) { multBtn.classList.add('active'); multGroup.value = String(targetMult); }
-        // Auto-switch RHF → UHF for open-shell
-        if (targetMult > 1 && methodGroup.value === 'RHF') {
-          for (const b of methodGroup.btns) b.classList.remove('active');
-          const uhfBtn = methodGroup.container.querySelector<HTMLButtonElement>('[data-method="UHF"]');
-          if (uhfBtn) { uhfBtn.classList.add('active'); methodGroup.value = 'UHF'; }
-        }
-      }
+      // Multiplicity: explicit > single-atom ground state > lowest possible
+      const parsed = parseXYZ(mol.xyz);
+      const mult = mol.mult ?? (parsed.length === 1 ? ATOMIC_GROUND_MULT[parsed[0].atomicNumber] : undefined) ?? 1;
+      selectButton(multGroup, 'mult', String(mult));
     }
-    updatePostHFButtons();
     updateMolPreview();
+    updatePostHFButtons();
   });
 
   // GBS file cache for quick numBasis lookups
@@ -845,7 +863,7 @@ export function initApp(root: HTMLElement) {
       const basisSet = applyPurity(BasisSet.fromGBS(gbsText));
       const charge = parseInt(chargeGroup.value, 10);
       const mult = parseInt(multGroup.value, 10);
-      const betaToAlpha = Math.floor((mult - 1) / 2);
+      const betaToAlpha = betaToAlphaFor(atoms, charge, mult);
       const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
       // Size of the variational basis — the spherical count when d/f are pure.
       const n = mol.numSpherical;
@@ -964,7 +982,7 @@ export function initApp(root: HTMLElement) {
   let xyzDebounce: number | null = null;
   xyzInput.addEventListener('input', () => {
     if (xyzDebounce !== null) clearTimeout(xyzDebounce);
-    xyzDebounce = window.setTimeout(() => { updateMolPreview(); xyzDebounce = null; }, 300);
+    xyzDebounce = window.setTimeout(() => { updateMolPreview(); updatePostHFButtons(); xyzDebounce = null; }, 300);
   });
 
   // Drag & drop .xyz files onto textarea
@@ -984,8 +1002,8 @@ export function initApp(root: HTMLElement) {
       reader.onload = () => {
         xyzInput.value = reader.result as string;
         sampleSelect.value = '';
-        updatePostHFButtons();
         updateMolPreview();
+        updatePostHFButtons();
       };
       reader.readAsText(file);
     }
@@ -1089,7 +1107,7 @@ export function initApp(root: HTMLElement) {
       // Estimate calculation time and confirm if > 60s
       {
         const basisSet = applyPurity(BasisSet.fromGBS(gbsText));
-        const betaToAlpha = Math.floor((multiplicity - 1) / 2);
+        const betaToAlpha = betaToAlphaFor(atoms, charge, multiplicity);
         const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
         const N = mol.numBasis;
         const nocc = Math.ceil(mol.numElectrons / 2);

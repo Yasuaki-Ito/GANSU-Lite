@@ -4,7 +4,7 @@
 
 import { parseXYZ } from './parseXYZ';
 import { BasisSet } from './basisSet';
-import { Molecular } from './molecular';
+import { Molecular, betaToAlphaFor } from './molecular';
 import { buildHF } from './builder';
 import type { DFTConfig } from './builder';
 import { RHF } from './rhf';
@@ -122,7 +122,7 @@ self.onmessage = async (e: MessageEvent<AccWorkerRequest>) => {
     // Parse molecule + basis
     const atoms = parseXYZ(xyzText);
     const basisSet = BasisSet.fromGBS(basisGBS);
-    const betaToAlpha = Math.floor((multiplicity - 1) / 2);
+    const betaToAlpha = betaToAlphaFor(atoms, charge, multiplicity);
     const molecular = new Molecular(atoms, basisSet, charge, betaToAlpha);
 
     // ── HF (always required) ──

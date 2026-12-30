@@ -6,7 +6,7 @@
 
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
+import { Molecular, betaToAlphaFor, countElectrons, isMultiplicityPossible } from './core/molecular';
 import { theorySelectHTML, buildHFOrDFT, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { UHF } from './core/uhf';
@@ -625,6 +625,16 @@ function render(): void {
 
 async function runScan(): Promise<void> {
   if (running) return;
+  const probe = parseXYZ(selectedScenario.generateXYZ(paramMax));
+  const electrons = countElectrons(probe, charge);
+  if (!isMultiplicityPossible(electrons, multiplicity)) {
+    alert(t('opt.badMult').replace('{n}', String(electrons)).replace('{m}', String(multiplicity)));
+    return;
+  }
+  if (enableRHF && multiplicity !== 1) {
+    alert(t('opt.rhfOpenShell').replace('{m}', String(multiplicity)));
+    return;
+  }
   // Guard against expensive combinations: DFT + UHF + many points = 5+ minutes.
   // Warn before launching so the user can opt out.
   if (theoryChoice !== 'HF' && enableUHF && enableRHF && paramSteps >= 15) {
@@ -643,7 +653,7 @@ async function runScan(): Promise<void> {
     values.push(paramMin + (paramMax - paramMin) * i / steps);
   }
 
-  const betaToAlpha = Math.floor((multiplicity - 1) / 2);
+  const betaToAlpha = betaToAlphaFor(probe, charge, multiplicity);
   const startTime = performance.now();
 
   const totalPoints = (enableRHF ? values.length : 0) + (enableUHF ? values.length : 0);

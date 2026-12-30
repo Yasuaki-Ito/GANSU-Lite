@@ -6,7 +6,7 @@
 
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
+import { Molecular, betaToAlphaFor } from './core/molecular';
 import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
@@ -206,7 +206,7 @@ async function runWalsh(): Promise<void> {
     try {
       const xyzStr = scen.buildXYZ(angle);
       const atoms = parseXYZ(xyzStr);
-      const betaToAlpha = Math.floor((scen.mult - 1) / 2);
+      const betaToAlpha = betaToAlphaFor(atoms, scen.charge, scen.mult);
       const mol = new Molecular(atoms, basis, scen.charge, betaToAlpha);
 
       if (i === 0) {

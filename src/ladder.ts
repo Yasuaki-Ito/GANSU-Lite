@@ -6,7 +6,7 @@
 
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
+import { Molecular, betaToAlphaFor } from './core/molecular';
 import { buildHF } from './core/builder';
 import { RHF } from './core/rhf';
 import { computeMP2Energy } from './core/mp2';
@@ -265,7 +265,7 @@ async function runLadder(): Promise<void> {
 
     const basis = await loadBasis('STO-3G');
     const atoms = parseXYZ(mol.xyz);
-    const betaToAlpha = Math.floor((mol.mult - 1) / 2);
+    const betaToAlpha = betaToAlphaFor(atoms, mol.charge, mol.mult);
     const molecular = new Molecular(atoms, basis, mol.charge, betaToAlpha);
 
     const t0 = performance.now();

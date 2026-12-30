@@ -6,6 +6,34 @@ import { BasisSet } from './basisSet';
 import { Matrix } from '../linalg/matrix';
 import { buildCartesianToSpherical, type ContractedShellLayout } from './sphericalBasis';
 
+const SPIN_NAMES = ['', 'singlet', 'doublet', 'triplet', 'quartet', 'quintet'];
+
+export function countElectrons(atoms: Atom[], charge: number): number {
+  return atoms.reduce((z, a) => z + a.atomicNumber, 0) - charge;
+}
+
+/** M − 1 unpaired electrons: the rest must pair up */
+export function isMultiplicityPossible(numElectrons: number, multiplicity: number): boolean {
+  const unpaired = multiplicity - 1;
+  return numElectrons >= 1 && Number.isInteger(unpaired) && unpaired >= 0 &&
+    unpaired <= numElectrons && (numElectrons - unpaired) % 2 === 0;
+}
+
+/**
+ * Electrons to move from beta to alpha for a multiplicity, counted from the lowest one the
+ * number of electrons allows. Throws if they cannot have that multiplicity: rounding would
+ * silently compute another state (H2O as a "doublet" gave the singlet).
+ */
+export function betaToAlphaFor(atoms: Atom[], charge: number, multiplicity: number): number {
+  const n = countElectrons(atoms, charge);
+  if (!isMultiplicityPossible(n, multiplicity)) {
+    const state = SPIN_NAMES[multiplicity];
+    throw new Error(`${n} electrons cannot have multiplicity ${multiplicity}${state ? ` (${state})` : ''}. ` +
+      'An even number of electrons needs an odd multiplicity, an odd number an even one.');
+  }
+  return Math.floor((multiplicity - 1) / 2);
+}
+
 export class Molecular {
   readonly atoms: Atom[];
   readonly primitiveShells: PrimitiveShell[];
@@ -111,5 +139,8 @@ export class Molecular {
     this.numAlphaSpins = Math.ceil(this.numElectrons / 2) + betaToAlpha;
     this.numBetaSpins = Math.floor(this.numElectrons / 2) - betaToAlpha;
     if (this.numBetaSpins < 0) throw new Error('Number of beta-spin electrons is negative');
+    if (this.numAlphaSpins > this.numSpherical) {
+      throw new Error(`The basis set has ${this.numSpherical} functions, too few for ${this.numAlphaSpins} electrons of one spin`);
+    }
   }
 }

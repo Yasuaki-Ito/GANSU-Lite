@@ -3,7 +3,7 @@
 
 import { parseXYZ } from './parseXYZ';
 import { BasisSet } from './basisSet';
-import { Molecular } from './molecular';
+import { Molecular, betaToAlphaFor } from './molecular';
 import { buildHF } from './builder';
 import type { HFMethod, DFTConfig } from './builder';
 import { RHF } from './rhf';
@@ -210,7 +210,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     const basisSet = BasisSet.fromGBS(basisGBS);
     if (basisPurity === 'cartesian') basisSet.pure = false;
     else if (basisPurity === 'spherical') basisSet.pure = true;
-    const betaToAlpha = Math.floor((multiplicity - 1) / 2);
+    const betaToAlpha = betaToAlphaFor(atoms, charge, multiplicity);
     const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
     // Dispersion correction: only depends on the geometry. The legacy `runD2` boolean is
     // still accepted; `dispersion` selects between 'd2' and 'd3bj'.
