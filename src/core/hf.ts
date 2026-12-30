@@ -20,7 +20,7 @@ export interface SCFCallbacks {
   onProgress?: (message: string) => void;
   onPhase?: (phase: string, status: 'start' | 'done') => void;
   eriBackend?: EriBackend;
-  /** Converge the density as well, not only the energy (for finite differences of gradients). */
+  /** Converge the density further than usual (for finite differences of gradients). */
   tightConvergence?: boolean;
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
@@ -53,6 +53,10 @@ export abstract class HF {
   protected scfAccelerator?: SCFAccelerator;
 
   protected readonly convergenceThreshold = 1e-8;
+  /** RMS change of the density matrices required along with the energy */
+  protected readonly densityThreshold = 1e-6;
+  /** Largest element of FPS - SPF accepted as self-consistent */
+  protected readonly commutatorThreshold = 1e-4;
 
   // DFT configuration (null = pure HF)
   protected _xcFunctional?: XCFunctional;
@@ -260,6 +264,16 @@ export abstract class HF {
     return matmul(matmulAtB(X, e), X);
   }
 
+  /** FPS - SPF */
+  protected commutator(F: Matrix, P: Matrix): Matrix {
+    const S = this.overlapMatrix;
+    return matmul(matmul(F, P), S).subMatrix(matmul(matmul(S, P), F));
+  }
+
+  /** FPS - SPF of the Fock matrices just built, zero at self-consistency: one per set of
+   *  orbitals. */
+  protected abstract commutatorErrors(): Matrix[];
+
   /** Abstract methods implemented by derived classes */
   abstract precomputeERI(onProgress?: (percent: number, msg?: string) => void, backend?: EriBackend): Promise<void>;
   abstract guessInitialFockMatrix(): void;
@@ -324,17 +338,14 @@ export abstract class HF {
 
   /**
    * The spin densities, if this SCF is to treat alpha and beta as one coupled problem:
-   * one set of DIIS coefficients for both, and convergence of the densities as well as
-   * the energy (as GANSU2 does). Null keeps the energy test alone and a DIIS per channel.
+   * one set of DIIS coefficients for both (as GANSU2 does). Null keeps a DIIS per channel.
    */
   protected spinDensities(): Matrix[] | null {
     return null;
   }
 
-  /** The density matrices, for the tight convergence test. */
-  protected allDensities(): Matrix[] | null {
-    return this.spinDensities();
-  }
+  /** The density matrices, for the convergence test. */
+  protected abstract allDensities(): Matrix[];
 
   /** Run the SCF procedure */
   async solve(callbacks?: SCFCallbacks): Promise<number> {
@@ -379,6 +390,7 @@ export abstract class HF {
 
     let prevEnergy = 0;
     let prevDensities: Matrix[] | null = null;
+    let quietIters = 0; // consecutive iterations with a stationary energy
     let iterLimit = this.maxIter;
     if (this.spinDensities()) this.scfAccelerator.reset(true);
 
@@ -393,27 +405,35 @@ export abstract class HF {
 
       callbacks?.onIteration?.(iter, totalEnergy, deltaE);
 
-      // RMS change of the spin densities; stationary energy alone is not enough where the
-      // spins can still move against each other
-      const densities = this.spinDensities() ?? (callbacks?.tightConvergence ? this.allDensities() : null);
-      const densityTol = callbacks?.tightConvergence ? 1e-7 : Math.sqrt(this.convergenceThreshold);
-      const densityConverged = !densities ||
+      // A stationary energy alone is not enough: its error is quadratic in that of the
+      // density, and orbital energies and forces follow the density. Where the density can
+      // move at constant energy (partly filled degenerate orbitals), give up waiting for it.
+      const densities = this.allDensities();
+      const densityTol = callbacks?.tightConvergence ? 1e-7 : this.densityThreshold;
+      quietIters = Math.abs(deltaE) < this.convergenceThreshold ? quietIters + 1 : 0;
+      const densityConverged = quietIters > 20 ||
         (prevDensities !== null && rmsChange(densities, prevDensities) < densityTol);
       prevDensities = densities;
 
       // Switch to target grid when close to convergence (DFT only)
-      let switchedThisIter = false;
-      if (this._xcFunctional && !this._gridSwitched && iter > 0 && Math.abs(deltaE) < 1e-4) {
-        this.switchToTargetGrid();
-        switchedThisIter = true;
-        callbacks?.onProgress?.(`Switching to target grid (${this._grid!.length} points)`);
-      }
+      const switchedThisIter = !!this._xcFunctional && !this._gridSwitched && iter > 0 && Math.abs(deltaE) < 1e-4;
 
       // The energy of the switching iteration was evaluated on the coarse grid, so it
       // must never satisfy the convergence test: small systems (e.g. H2/STO-3G) converge
       // on the coarse grid within the same iteration and would otherwise return without
       // a single target-grid evaluation (1e-4 Eh error, ∫ρ off by 2e-4).
-      if (!switchedThisIter && iter > 0 && Math.abs(deltaE) < this.convergenceThreshold && densityConverged) {
+      const stationary = !switchedThisIter && iter > 0 &&
+        Math.abs(deltaE) < this.convergenceThreshold && densityConverged;
+      // Nothing moves, but this is not a solution: the accelerator is stuck. EDIIS does so with
+      // a functional, whose energy is not the quadratic form it interpolates (H2O/PBE: -72 Eh).
+      const stuck = stationary &&
+        this.commutatorErrors().some(e => e.data.some(v => Math.abs(v) > this.commutatorThreshold));
+      if (stuck) {
+        callbacks?.onProgress?.('SCF is stuck short of self-consistency: continuing with DIIS');
+        this.scfAccelerator = createAccelerator('diis');
+        this.scfAccelerator.reset(this.spinDensities() !== null);
+        quietIters = 0;
+      } else if (stationary) {
         if (!await this.afterConvergence(callbacks)) {
           callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
           callbacks?.onPhase?.('scf', 'done');
@@ -422,10 +442,20 @@ export abstract class HF {
         // The accelerator's history leads back to the point just left
         this.scfAccelerator.reset(true);
         prevDensities = null;
+        quietIters = 0;
         iterLimit = iter + 1 + this.maxIter;
         energy = this.getTotalEnergy() - this.nuclearRepulsionEnergy;
       }
 
+      if (switchedThisIter) {
+        this.switchToTargetGrid();
+        quietIters = 0;
+        callbacks?.onProgress?.(`Switching to target grid (${this._grid!.length} points)`);
+        // Rebuild for the same density: a coarse-grid Fock matrix must not enter the
+        // accelerator's fresh history, where it makes the next steps stall
+        await this.computeFockMatrix();
+        this.computeEnergy();
+      }
       this.updateFockMatrix();
       prevEnergy = energy;
 

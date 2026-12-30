@@ -82,7 +82,9 @@ export class ROHF extends HF {
 
   /** Build effective Fock matrix and diagonalize.
    *  First iteration: diagonalize average Fock.
-   *  Subsequent iterations: Guest-Saunders coupling in MO basis. */
+   *  Subsequent iterations: Guest-Saunders coupling in MO basis: (Fα + Fβ)/2 within each
+   *  subspace. With Fα alone for the open one, its orbitals drop below the degenerate
+   *  closed ones, and in O, OH, ... the two swap places in every iteration. */
   computeCoefficientMatrix() {
     const n = this.numBasis;
     const X = this.transformMatrix;
@@ -92,6 +94,11 @@ export class ROHF extends HF {
     const FbOrth = this.toOrthogonalBasis(this.fockBeta);
 
     let FeffOrth: Matrix;
+    // The self-interaction in approximate functionals can move a singly occupied orbital
+    // past its empty (NO with PBE) or doubly occupied (OH) degenerate partner, and those two
+    // swap as well. Shifting the closed block down and the virtual one up keeps the order;
+    // it does not change the converged solution.
+    let shift = 0;
 
     if (!this.coeffOrth) {
       // First iteration: use average Fock matrix
@@ -109,6 +116,7 @@ export class ROHF extends HF {
       const nc = this.numClosed;
       const no = this.numOpen;
       const FeffMO = new Matrix(n, n);
+      if (this._xcFunctional) shift = 0.05;
 
       for (let i = 0; i < n; i++) {
         for (let j = i; j < n; j++) {
@@ -125,9 +133,11 @@ export class ROHF extends HF {
           if (smin === 0 && smax === 0)      val = 0.5 * (fa + fb); // closed-closed
           else if (smin === 0 && smax === 1) val = fb;               // closed-open
           else if (smin === 0 && smax === 2) val = 0.5 * (fa + fb); // closed-virtual
-          else if (smin === 1 && smax === 1) val = fa;               // open-open
+          else if (smin === 1 && smax === 1) val = 0.5 * (fa + fb); // open-open
           else if (smin === 1 && smax === 2) val = fa;               // open-virtual
           else                               val = 0.5 * (fa + fb); // virtual-virtual
+
+          if (i === j) val += (si - 1) * shift;
 
           FeffMO.set(i, j, val);
           FeffMO.set(j, i, val);
@@ -178,7 +188,20 @@ export class ROHF extends HF {
     const eig = jacobiEigen(FeffOrth);
     this.coeffOrth = eig.eigenvectors;
     this.coeff = matmul(X, eig.eigenvectors);
-    this._orbitalEnergies = eig.eigenvalues;
+    this._orbitalEnergies = eig.eigenvalues.map((e, i) =>
+      i < this.numClosed ? e + shift : i < this.numAlphaSpins ? e : e - shift);
+  }
+
+  /** Alpha and beta share their orbitals, so only the sum of the two has to vanish */
+  protected commutatorErrors(): Matrix[] {
+    const e = this.commutator(this.fockAlpha, this.densAlpha);
+    const b = this.commutator(this.fockBeta, this.densBeta);
+    for (let k = 0; k < e.data.length; k++) e.data[k] += b.data[k];
+    return [this.projectError(e)];
+  }
+
+  protected allDensities(): Matrix[] {
+    return [this.densAlpha, this.densBeta];
   }
 
   /** Build Pα, Pβ, Ptotal from single coefficient matrix C.

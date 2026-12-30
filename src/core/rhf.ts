@@ -66,7 +66,11 @@ export class RHF extends HF {
 
   get riData(): RIData | undefined { return this._riData; }
 
-  protected allDensities(): Matrix[] | null {
+  protected commutatorErrors(): Matrix[] {
+    return [this.projectError(this.commutator(this.fockMatrix, this.densityMatrix))];
+  }
+
+  protected allDensities(): Matrix[] {
     return [this.densityMatrix];
   }
 
@@ -293,10 +297,7 @@ export class RHF extends HF {
   /** Update Fock matrix using the selected SCF accelerator */
   updateFockMatrix() {
     const n = this.numBasis;
-    // Compute commutator error: e = F*P*S - S*P*F
-    const FPS = matmul(matmul(this.fockMatrix, this.densityMatrix), this.overlapMatrix);
-    const SPF = matmul(matmul(this.overlapMatrix, this.densityMatrix), this.fockMatrix);
-    const error = this.projectError(FPS.subMatrix(SPF));
+    const [error] = this.commutatorErrors();
 
     if (this.scfAccelerator) {
       // Level Shift needs idempotent density P/2 for RHF

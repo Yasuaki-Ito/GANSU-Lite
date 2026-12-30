@@ -348,14 +348,7 @@ export class UHF extends HF {
   updateFockMatrix() {
     const n = this.numBasis;
 
-    // Commutator errors for alpha and beta
-    const FPSa = matmul(matmul(this.fockAlpha, this.densityAlpha), this.overlapMatrix);
-    const SPFa = matmul(matmul(this.overlapMatrix, this.densityAlpha), this.fockAlpha);
-    const errorA = this.projectError(FPSa.subMatrix(SPFa));
-
-    const FPSb = matmul(matmul(this.fockBeta, this.densityBeta), this.overlapMatrix);
-    const SPFb = matmul(matmul(this.overlapMatrix, this.densityBeta), this.fockBeta);
-    const errorB = this.projectError(FPSb.subMatrix(SPFb));
+    const [errorA, errorB] = this.commutatorErrors();
 
     if (this.scfAccelerator) {
       const result = this.scfAccelerator.accelerate({
@@ -385,6 +378,17 @@ export class UHF extends HF {
 
   /** Alpha and beta differ from the start, or since a rotation off a saddle point */
   private spinPolarized = false;
+
+  protected commutatorErrors(): Matrix[] {
+    return [
+      this.projectError(this.commutator(this.fockAlpha, this.densityAlpha)),
+      this.projectError(this.commutator(this.fockBeta, this.densityBeta)),
+    ];
+  }
+
+  protected allDensities(): Matrix[] {
+    return [this.densityAlpha, this.densityBeta];
+  }
 
   protected spinDensities(): Matrix[] | null {
     return this.spinPolarized ? [this.densityAlpha, this.densityBeta] : null;

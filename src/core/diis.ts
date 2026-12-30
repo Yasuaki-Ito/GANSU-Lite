@@ -110,8 +110,8 @@ function dotProduct(a: FloatArray, b: FloatArray): number {
 
 /**
  * DIIS over the spin channels of a Fock matrix. By default each channel is extrapolated
- * on its own. Coupled, the channels share one set of coefficients and dependent history
- * entries are dropped; the SCF uses this whenever alpha and beta differ. Independent
+ * on its own. Coupled, the channels share one set of coefficients; the SCF uses this
+ * whenever alpha and beta differ. Independent
  * coefficients mix Fock matrices of different iterations between the spins, and the UHF
  * then wanders for hundreds of iterations (GANSU2: computeFockMatrixDIIS_UHF).
  */
@@ -130,7 +130,7 @@ export class ChannelDIIS {
     while (this.instances.length < f.length) this.instances.push(new DIIS(this.maxHist, 2));
     for (let ch = 0; ch < f.length; ch++) {
       this.instances[ch].push(f[ch], e[ch]);
-      if (this.coupled) this.instances[ch].dropDependent();
+      this.instances[ch].dropDependent();
     }
   }
 
