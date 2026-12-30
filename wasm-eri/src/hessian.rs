@@ -166,7 +166,7 @@ pub fn compute_2e_hessian(
 
                                                     let pre2e = 2.0 * std::f64::consts::PI.powf(2.5)
                                                         / (p_val * q_val * (p_val + q_val).sqrt())
-                                                        * kab * kcd;
+                                                        * kcd; // kab is already in coeff_ab
 
                                                     let qc = [qx-cc[0], qy-cc[1], qz-cc[2]];
                                                     let qd = [qx-dd[0], qy-dd[1], qz-dd[2]];

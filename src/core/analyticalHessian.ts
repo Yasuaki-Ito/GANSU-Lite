@@ -1024,13 +1024,16 @@ export function computeAnalyticalHessianSkeleton(
  *  H_full = H_skeleton + Σ_x Σ_y U^x · (response contributions)
  *
  *  The CPHF response adds: Σ_x (dD/dR_x)^T F^y = 4 Σ_{ai} U^x_{ai} B^y_{ai}
- *  where B^y is the skeleton Fock derivative in MO basis. */
+ *  where B^y is the skeleton Fock derivative in MO basis.
+ *
+ *  Also returns dD/dR_x (AO basis) for every nuclear displacement, for the derivatives of
+ *  other one-electron properties such as the dipole moment. */
 export async function computeFullAnalyticalHessian(
   shells: PrimitiveShell[], atoms: Atom[], norms: number[], n: number,
   nocc: number, D: Matrix, C: Matrix, eps: Float64Array,
   eri: ERIStored,
   onProgress?: (msg: string) => void,
-): Promise<Float64Array> {
+): Promise<{ hessian: Float64Array; responseDensity: Matrix[] }> {
   const nAt = atoms.length, ndim = 3 * nAt;
   const nvir = n - nocc;
 
@@ -1040,7 +1043,9 @@ export async function computeFullAnalyticalHessian(
   await yield_();
   const Hskel = computeAnalyticalHessianSkeleton(shells, atoms, norms, n, nocc, D, C, eps);
 
-  if (nvir === 0) return Hskel; // no virtual orbitals → no CPHF needed
+  if (nvir === 0) { // no virtual orbitals → no CPHF needed
+    return { hessian: Hskel, responseDensity: Array.from({ length: ndim }, () => new Matrix(n, n)) };
+  }
 
   // ── CPHF ──
   onProgress?.('MO-ERI transform...');
@@ -1254,6 +1259,7 @@ export async function computeFullAnalyticalHessian(
   const dm1_all: Matrix[] = [];
   const dm1e_all: Matrix[] = [];
   const mo_e1_all: Float64Array[] = [];
+  const responseDensity: Matrix[] = []; // dD/dR_x
 
   for (let pert = 0; pert < ndim; pert++) {
     const atomIdx = Math.floor(pert / 3), dirIdx = pert % 3;
@@ -1351,6 +1357,7 @@ export async function computeFullAnalyticalHessian(
     for (let mu = 0; mu < n; mu++)
       for (let nu = 0; nu < n; nu++)
         D1.set(mu, nu, 2 * (dm1.get(mu, nu) + dm1.get(nu, mu)));
+    responseDensity.push(D1);
 
     const vhf1 = new Matrix(n, n);
     for (let mu = 0; mu < n; mu++)
@@ -1410,5 +1417,5 @@ export async function computeFullAnalyticalHessian(
     }
 
   onProgress?.('Analytical Hessian complete');
-  return Hskel;
+  return { hessian: Hskel, responseDensity };
 }

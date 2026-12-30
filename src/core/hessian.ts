@@ -8,6 +8,8 @@ import { buildHF, type DFTConfig } from './builder';
 import { RHF } from './rhf';
 import { computeRHFGradient } from './gradient';
 import { computeDipoleMoment } from './properties';
+import { computeDipoleIntegrals } from './integralsDipole';
+import { traceProduct } from '../linalg/matmul';
 import { computeFullAnalyticalHessian } from './analyticalHessian';
 import type { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
@@ -65,6 +67,27 @@ export interface HessianResult {
   masses: number[];            // amu per atom
   intensities: number[];       // IR intensities (km/mol)
   thermo?: ThermoData;         // thermodynamic quantities
+}
+
+/** IR intensities (km/mol) from the dipole derivatives dDipole[3*i + axis] = ∂μ_axis/∂R_i:
+ *  I_k ∝ |∂μ/∂Q_k|² where ∂μ_α/∂Q_k = Σ_i (∂μ_α/∂R_i) * V_{ik} / √m_i.
+ *  sortedEigvecs must be the eigenvectors the frequencies come from. */
+function irIntensities(
+  dDipole: Float64Array, frequencies: number[], sortedEigvecs: Float64Array, masses: number[],
+): number[] {
+  const AU2_TO_KMMOL = 974.9; // (e/√amu)² → km/mol
+  const n3 = 3 * masses.length;
+  return frequencies.map((freq, ki) => {
+    if (Math.abs(freq) < 50) return 0;
+    let dmu_x = 0, dmu_y = 0, dmu_z = 0;
+    for (let i = 0; i < n3; i++) {
+      const w = sortedEigvecs[ki * n3 + i] / Math.sqrt(masses[Math.floor(i / 3)]);
+      dmu_x += dDipole[3 * i]     * w;
+      dmu_y += dDipole[3 * i + 1] * w;
+      dmu_z += dDipole[3 * i + 2] * w;
+    }
+    return (dmu_x * dmu_x + dmu_y * dmu_y + dmu_z * dmu_z) * AU2_TO_KMMOL;
+  });
 }
 
 /** Compute the Hessian by central finite differences of the analytic gradient.
@@ -169,24 +192,7 @@ export async function computeNumericalHessian(
   const masses = atomicNumbers.map(getAtomicMass);
   const { frequencies, modes, zpe, sortedEigvecs } = diagonalizeMassWeighted(hessian, n3, masses, refCoords);
 
-  // ── IR intensities ──
-  // I_k ∝ |∂μ/∂Q_k|² where ∂μ_α/∂Q_k = Σ_i (∂μ_α/∂R_i) * V_{ik} / √m_i
-  // Use the SAME eigenvectors as the frequency calculation
-  const intensities: number[] = [];
-  const AU2_TO_KMMOL = 974.9; // (e/√amu)² → km/mol
-
-  for (let ki = 0; ki < frequencies.length; ki++) {
-    if (Math.abs(frequencies[ki]) < 50) { intensities.push(0); continue; }
-    let dmu_x = 0, dmu_y = 0, dmu_z = 0;
-    for (let i = 0; i < n3; i++) {
-      const Vik = sortedEigvecs[ki * n3 + i]; // ki-th sorted eigenvector, i-th component
-      const invSqrtM = 1 / Math.sqrt(masses[Math.floor(i / 3)]);
-      dmu_x += dDipole[3 * i]     * Vik * invSqrtM;
-      dmu_y += dDipole[3 * i + 1] * Vik * invSqrtM;
-      dmu_z += dDipole[3 * i + 2] * Vik * invSqrtM;
-    }
-    intensities.push((dmu_x * dmu_x + dmu_y * dmu_y + dmu_z * dmu_z) * AU2_TO_KMMOL);
-  }
+  const intensities = irIntensities(dDipole, frequencies, sortedEigvecs, masses);
 
   // ── Thermodynamic quantities ──
   const thermo = computeThermodynamics(
@@ -224,7 +230,7 @@ export async function computeAnalyticalHessianFull(
   const nocc = mol.numAlphaSpins, n = mol.numBasis;
 
   // Analytical Hessian
-  const hessian = await computeFullAnalyticalHessian(
+  const { hessian, responseDensity } = await computeFullAnalyticalHessian(
     mol.primitiveShells, mol.atoms, mol.cgtoNormalizationFactors, n,
     nocc, rhf.density, rhf.coefficients, rhf.orbitalEnergies, rhf.eriStore,
     onProgress,
@@ -236,40 +242,29 @@ export async function computeAnalyticalHessianFull(
   const masses = atomicNumbers.map(getAtomicMass);
   const { frequencies, modes, zpe, sortedEigvecs } = diagonalizeMassWeighted(hessian, n3, masses, refCoords);
 
-  // IR intensities via dipole FD (still needed — analytical dipole derivs require CPHF dipole response)
-  // Use a lighter approach: FD of dipole only (no SCF reconvergence, just rebuild integrals)
+  // IR intensities: dμ/dR = ∂μ/∂R at fixed density (finite differences of the dipole integrals)
+  //                         − Tr(dD/dR · r) (the density follows the nuclei; dD/dR from the CPHF)
   onProgress?.('IR intensities...');
   await new Promise<void>(r => setTimeout(r, 0));
   const h = 5e-4;
   const dDipole = new Float64Array(3 * n3);
+  const { Dx, Dy, Dz } = computeDipoleIntegrals(mol.primitiveShells, mol.cgtoNormalizationFactors, n);
   for (let i = 0; i < n3; i++) {
     const coordsP = Float64Array.from(refCoords); coordsP[i] += h;
     const coordsM = Float64Array.from(refCoords); coordsM[i] -= h;
     const atomsP = atomicNumbers.map((z, j) => ({ atomicNumber: z, coordinate: { x: coordsP[3*j], y: coordsP[3*j+1], z: coordsP[3*j+2] }, atomIndex: j }));
     const atomsM = atomicNumbers.map((z, j) => ({ atomicNumber: z, coordinate: { x: coordsM[3*j], y: coordsM[3*j+1], z: coordsM[3*j+2] }, atomIndex: j }));
     const molP = new Molecular(atomsP, basis, charge), molM = new Molecular(atomsM, basis, charge);
-    // Use reference density (fixed D) for dipole at displaced geometry
+    // Reference density at the displaced geometry
     const dipP = computeDipoleMoment(rhf.density, molP.atoms, molP.primitiveShells, molP.cgtoNormalizationFactors, n);
     const dipM = computeDipoleMoment(rhf.density, molM.atoms, molM.primitiveShells, molM.cgtoNormalizationFactors, n);
-    dDipole[3*i]   = (dipP.x - dipM.x) / (2*h);
-    dDipole[3*i+1] = (dipP.y - dipM.y) / (2*h);
-    dDipole[3*i+2] = (dipP.z - dipM.z) / (2*h);
+    const dD = responseDensity[i];
+    dDipole[3*i]   = (dipP.x - dipM.x) / (2*h) - traceProduct(dD, Dx);
+    dDipole[3*i+1] = (dipP.y - dipM.y) / (2*h) - traceProduct(dD, Dy);
+    dDipole[3*i+2] = (dipP.z - dipM.z) / (2*h) - traceProduct(dD, Dz);
   }
 
-  const intensities: number[] = [];
-  const AU2_TO_KMMOL = 974.9;
-  for (let ki = 0; ki < frequencies.length; ki++) {
-    if (Math.abs(frequencies[ki]) < 50) { intensities.push(0); continue; }
-    let dmu_x = 0, dmu_y = 0, dmu_z = 0;
-    for (let i = 0; i < n3; i++) {
-      const Vik = sortedEigvecs[ki * n3 + i];
-      const invSqrtM = 1 / Math.sqrt(masses[Math.floor(i / 3)]);
-      dmu_x += dDipole[3*i]   * Vik * invSqrtM;
-      dmu_y += dDipole[3*i+1] * Vik * invSqrtM;
-      dmu_z += dDipole[3*i+2] * Vik * invSqrtM;
-    }
-    intensities.push((dmu_x*dmu_x + dmu_y*dmu_y + dmu_z*dmu_z) * AU2_TO_KMMOL);
-  }
+  const intensities = irIntensities(dDipole, frequencies, sortedEigvecs, masses);
 
   const thermo = computeThermodynamics(frequencies, masses, refCoords, nAtom, energy, 298.15, 1.0);
   return { hessian, n3, frequencies, modes, zpe, masses, intensities, thermo };
