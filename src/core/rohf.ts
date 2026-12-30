@@ -5,14 +5,16 @@ import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, matmulAtB, matmulABt, traceProduct } from '../linalg/matmul';
 import { computeERIs } from './integrals2e';
-import type { EriBackend } from './hf';
+import type { EriBackend, SCFCallbacks } from './hf';
 import type { SCFAccelerator } from './scfAccelerator';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
+import { lowestRestrictedStability } from './uhfStability';
 
 export class ROHF extends HF {
+  protected readonly methodName = 'ROHF';
   private fockAlpha!: Matrix;
   private fockBeta!: Matrix;
   private densAlpha!: Matrix;
@@ -211,6 +213,34 @@ export class ROHF extends HF {
     this.coeff = matmul(X, eig.eigenvectors);
     this._orbitalEnergies = eig.eigenvalues.map((e, i) =>
       i < this.numClosed ? e + shift : i < this.numAlphaSpins ? e : e - shift);
+  }
+
+  // ── Internal stability ─────────────────────────────────────────────
+
+  protected afterConvergence(callbacks?: SCFCallbacks) {
+    return this.restartIfUnstable(() => this.analyseStability(), callbacks);
+  }
+
+  private analyseStability() {
+    const { coeff: C, fockAlpha, fockBeta, numAlphaSpins, numBetaSpins } = this;
+    return lowestRestrictedStability({
+      coeff: C, fock: [fockAlpha, fockBeta], nocc: [numAlphaSpins, numBetaSpins], numMO: this.numMO,
+      response: this.stabilityResponse([C, C], this.eri, this._eriK, this._riData),
+    });
+  }
+
+  protected clearOrbitals() {
+    this.coeffOrth = undefined!;
+    this.coeff = undefined!;
+    this.scfIter = 0;
+    this.descent = undefined;
+  }
+
+  protected orbitalState() {
+    const { coeffOrth, coeff, _orbitalEnergies, densAlpha, densBeta, densTotal, fockAlpha, fockBeta,
+      energy, _lastVxcA, _lastVxcB } = this;
+    return { coeffOrth, coeff, _orbitalEnergies, densAlpha, densBeta, densTotal, fockAlpha, fockBeta,
+      energy, _lastVxcA, _lastVxcB };
   }
 
   /** Alpha and beta share their orbitals, so only the sum of the two has to vanish */

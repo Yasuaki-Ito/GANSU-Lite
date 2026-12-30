@@ -11,13 +11,13 @@ import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
-import { XCResponse } from './xcResponse';
 import {
-  lowestStabilityEigenvalue, rotateOrbitals, columns, symmetricProduct,
-  UNSTABLE_THRESHOLD, type ResponseBuilder,
+  lowestStabilityEigenvalue, rotateOrbitals, generator, virtualOccupiedPairs,
+  UNSTABLE_THRESHOLD, type StabilityResult,
 } from './uhfStability';
 
 export class UHF extends HF {
+  protected readonly methodName = 'UHF';
   private fockAlpha!: Matrix;
   private fockBeta!: Matrix;
   private densityAlpha!: Matrix;
@@ -367,15 +367,6 @@ export class UHF extends HF {
     }
   }
 
-  // ── Internal stability ─────────────────────────────────────────────
-
-  private static readonly MAX_STABILITY_ROUNDS = 5;
-  private stabilityRounds = 0;
-  private stabilityScale = 1;
-  private stabilityLastEnergy = 0;
-  /** The lowest converged solution rotated away from so far */
-  private lowestSaddle?: { energy: number; restore: () => void };
-
   /** Alpha and beta differ from the start, or since a rotation off a saddle point */
   private spinPolarized = false;
 
@@ -398,41 +389,32 @@ export class UHF extends HF {
     this.spinPolarized = this.numAlphaSpins !== this.numBetaSpins || this.initialAlphaDensity !== undefined;
     this.stabilityRounds = 0;
     this.stabilityScale = 1;
-    this.lowestSaddle = undefined;
-    const energy = await super.solve(callbacks);
-
-    // The SCF is not a descent: after a rotation it can still end above the point it left.
-    const saddle = this.lowestSaddle as { energy: number; restore: () => void } | undefined;
-    if (!saddle || energy <= saddle.energy + 1e-7) return energy;
-    saddle.restore();
-    callbacks?.onProgress?.(
-      `Warning: the SCF ended higher (E = ${energy.toFixed(10)}); back to the lowest converged, unstable solution`,
-    );
-    return this.getTotalEnergy();
+    return super.solve(callbacks);
   }
 
+  // ── Internal stability ─────────────────────────────────────────────
+
+  private static readonly MAX_STABILITY_ROUNDS = 5;
+  private stabilityRounds = 0;
+  private stabilityScale = 1;
+  private stabilityLastEnergy = 0;
+
   /**
-   * Check that the converged UHF/UKS solution is a minimum with respect to real orbital
-   * rotations, and step down from it if it is a saddle point.
+   * Called when the SCF has converged: check that the solution is a minimum with respect to
+   * real orbital rotations, and step down from it if it is a saddle point. The SCF then goes
+   * on from the orbitals, density, Fock matrices and energy left here.
    */
-  protected async afterConvergence(callbacks?: SCFCallbacks): Promise<boolean> {
-    const label = this.isDFT ? 'UKS' : 'UHF';
+  protected async afterConvergence(callbacks?: SCFCallbacks): Promise<false | 'continue'> {
+    const label = this.label;
     if (this._xcFunctional?.type === 'meta-GGA') {
-      callbacks?.onProgress?.('UKS stability: not analysed (no response of meta-GGA functionals)');
+      callbacks?.onProgress?.(`${label} stability: not analysed (no response of meta-GGA functionals)`);
       return false;
     }
 
-    const nocc: [number, number] = [this.numAlphaSpins, this.numBetaSpins];
-    const result = await lowestStabilityEigenvalue({
-      coeff: [this.coeffAlpha, this.coeffBeta],
-      fock: [this.fockAlpha, this.fockBeta],
-      nocc,
-      numMO: this.numMO,
-      response: this.stabilityResponse(),
-    });
+    const result = await this.analyseStability();
     if (!result) return false; // no occupied or no virtual orbital
 
-    const { eigenvalue, vector, converged } = result;
+    const { eigenvalue, converged } = result;
     const unstable = eigenvalue < UNSTABLE_THRESHOLD;
     callbacks?.onProgress?.(
       `${label} stability: lowest Hessian eigenvalue ${eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})` +
@@ -449,19 +431,15 @@ export class UHF extends HF {
     // The SCF can come back to the same saddle point; the next step then reaches further.
     const energyHere = this.getTotalEnergy();
     const cameBack = this.stabilityRounds > 0 && Math.abs(energyHere - this.stabilityLastEnergy) < 1e-7;
+    const undo = this.saveState();
     this.stabilityScale = cameBack ? this.stabilityScale * 2 : 1;
     this.stabilityLastEnergy = energyHere;
     this.stabilityRounds++;
-    this.spinPolarized = true;
 
     // Line search over the rotation angle, one Fock build each
-    const Ca = this.coeffAlpha, Cb = this.coeffBeta;
-    const sizeAlpha = nocc[0] * (this.numMO - nocc[0]);
-    const xa = vector.subarray(0, sizeAlpha), xb = vector.subarray(sizeAlpha);
-    const undo = this.saveState();
+    const rotate = this.rotationAlong(result);
     const rotateBy = async (theta: number) => {
-      this.coeffAlpha = rotateOrbitals(Ca, xa, nocc[0], this.numMO, theta);
-      this.coeffBeta = rotateOrbitals(Cb, xb, nocc[1], this.numMO, theta);
+      rotate(theta);
       this.computeDensityMatrix();
       await this.computeFockMatrix();
       this.computeEnergy();
@@ -478,7 +456,7 @@ export class UHF extends HF {
         // The grid is not rotationally invariant: a degenerate orbital turns at no cost,
         // but its eigenvalue can come out slightly negative.
         undo();
-        callbacks?.onProgress?.('UKS stability: no lower energy along that direction; the solution is kept');
+        callbacks?.onProgress?.(`${label} stability: no lower energy along that direction; the solution is kept`);
         return false;
       }
       bestTheta = this.stabilityScale; // none is lower: take the plain step
@@ -492,105 +470,37 @@ export class UHF extends HF {
       `${label} stability: orbitals rotated by ${bestTheta} along the unstable direction ` +
       `(round ${this.stabilityRounds}), E = ${bestEnergy.toFixed(10)}; SCF continues`,
     );
-    return true;
+    return 'continue';
   }
 
-  /** Remember the converged state; the returned function puts it back. */
-  private saveState(): () => void {
+  private analyseStability() {
+    return lowestStabilityEigenvalue({
+      coeff: [this.coeffAlpha, this.coeffBeta],
+      fock: [this.fockAlpha, this.fockBeta],
+      nocc: [this.numAlphaSpins, this.numBetaSpins],
+      numMO: this.numMO,
+      response: this.stabilityResponse([this.coeffAlpha, this.coeffBeta], this.eri, this._eriK, this._riData),
+    });
+  }
+
+  /** Sets the orbitals to the present ones turned by an angle along the eigenvector */
+  private rotationAlong({ vector }: StabilityResult): (theta: number) => void {
+    this.spinPolarized = true;
+    const { coeffAlpha, coeffBeta, numMO } = this;
+    const pairsA = virtualOccupiedPairs(this.numAlphaSpins, numMO);
+    const pairsB = virtualOccupiedPairs(this.numBetaSpins, numMO);
+    const xa = vector.subarray(0, pairsA.length), xb = vector.subarray(pairsA.length);
+    return (theta) => {
+      this.coeffAlpha = rotateOrbitals(coeffAlpha, generator(pairsA, xa, numMO, theta));
+      this.coeffBeta = rotateOrbitals(coeffBeta, generator(pairsB, xb, numMO, theta));
+    };
+  }
+
+  protected orbitalState() {
     const { coeffAlpha, coeffBeta, densityAlpha, densityBeta, densityTotal, fockAlpha, fockBeta,
-      energy, _xcEnergy, _gridElectrons, _lastVxcA, _lastVxcB, stabilityRounds, spinPolarized } = this;
-    return () => {
-      Object.assign(this, { coeffAlpha, coeffBeta, densityAlpha, densityBeta, densityTotal, fockAlpha, fockBeta,
-        energy, _xcEnergy, _gridElectrons, _lastVxcA, _lastVxcB, stabilityRounds, spinPolarized });
-    };
-  }
-
-  /** Response of the Fock matrices to a first-order change of the orbitals */
-  private stabilityResponse(): ResponseBuilder {
-    const xc = this._xcFunctional;
-    const twoElectron = this.twoElectronResponse(xc ? xc.exactExchangeFraction : 1);
-    if (!xc) return twoElectron;
-
-    // The coarse grid is enough here: eigenvalues move by ~1e-3 at most, and whether a
-    // rotation really goes down is decided by energies on the target grid.
-    const grid = this._coarseGrid ?? this._grid!;
-    const kernel = new XCResponse(xc, grid, this.primitiveShells, this.normFactors, this.numBasis, [
-      columns(this.coeffAlpha, 0, this.numAlphaSpins),
-      columns(this.coeffBeta, 0, this.numBetaSpins),
-    ]);
-    return (Y) => {
-      const V = twoElectron(Y), Vxc = kernel.apply(Y);
-      return [V[0].addMatrix(Vxc[0]), V[1].addMatrix(Vxc[1])];
-    };
-  }
-
-  /** J[δD_α + δD_β] − exchange · K[δD_s], by the same route as the Fock matrix */
-  private twoElectronResponse(exchange: number): ResponseBuilder {
-    const n = this.numBasis;
-    const Cocc = [
-      columns(this.coeffAlpha, 0, this.numAlphaSpins),
-      columns(this.coeffBeta, 0, this.numBetaSpins),
-    ];
-
-    const ri = this._riData;
-    if (ri) {
-      const X = Cocc.map(C => ri.halfTransform(C));
-      return (Y) => {
-        const J = ri.buildCoulomb(symmetricProduct(Y[0], Cocc[0]).addMatrix(symmetricProduct(Y[1], Cocc[1])));
-        if (exchange === 0) return [J, J];
-        const V = (s: 0 | 1) => {
-          const K = ri.buildExchangeSymmetric(X[s], ri.halfTransform(Y[s]), Cocc[s].cols);
-          return J.subMatrix(exchange === 1 ? K : K.scale(exchange));
-        };
-        return [V(0), V(1)];
-      };
-    }
-
-    const eriK = this._eriK ?? this.eri;
-    if (this._eriK) exchange = 1; // the fractions are in the integrals
-    const zero = new Matrix(n, n);
-    return (Y) => {
-      const Da = symmetricProduct(Y[0], Cocc[0]);
-      const Db = symmetricProduct(Y[1], Cocc[1]);
-      const Dt = Da.addMatrix(Db);
-      if (exchange !== 1) { // K is linear in the spin densities
-        for (let k = 0; k < n * n; k++) { Da.data[k] *= exchange; Db.data[k] *= exchange; }
-      }
-
-      if (this.eriBackend !== 'js' && isWasmAvailable()) {
-        let v = computeFockUhfWasm(
-          eriK.data, Da.data, Db.data, (this._eriK ? zero : Dt).data, zero.data, n,
-        );
-        if (v && this._eriK) { // J has integrals of its own: add it to −K
-          const J = computeFockUhfWasm(this.eri.data, zero.data, zero.data, Dt.data, zero.data, n);
-          v = J && {
-            fockAlpha: J.fockAlpha.map((x, k) => x + v!.fockAlpha[k]),
-            fockBeta: J.fockBeta.map((x, k) => x + v!.fockBeta[k]),
-          };
-        }
-        if (v) return [new Matrix(n, n, v.fockAlpha), new Matrix(n, n, v.fockBeta)];
-      }
-
-      const Va = new Matrix(n, n);
-      const Vb = new Matrix(n, n);
-      for (let i = 0; i < n; i++) {
-        for (let j = i; j < n; j++) {
-          let J = 0, Ka = 0, Kb = 0;
-          for (let k = 0; k < n; k++) {
-            for (let l = 0; l < n; l++) {
-              const kl = k * n + l;
-              const Kij = eriK.get(i, k, j, l);
-              J += Dt.data[kl] * this.eri.get(i, j, k, l);
-              Ka += Da.data[kl] * Kij;
-              Kb += Db.data[kl] * Kij;
-            }
-          }
-          Va.set(i, j, J - Ka); Va.set(j, i, J - Ka);
-          Vb.set(i, j, J - Kb); Vb.set(j, i, J - Kb);
-        }
-      }
-      return [Va, Vb];
-    };
+      energy, _lastVxcA, _lastVxcB, spinPolarized } = this;
+    return { coeffAlpha, coeffBeta, densityAlpha, densityBeta, densityTotal, fockAlpha, fockBeta,
+      energy, _lastVxcA, _lastVxcB, spinPolarized };
   }
 
   getTotalEnergy(): number {

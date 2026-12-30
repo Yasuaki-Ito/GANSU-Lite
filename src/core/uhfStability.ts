@@ -1,5 +1,6 @@
 /**
- * Internal stability of a UHF solution — port of GANSU2's --uhf_stability.
+ * Internal stability of an SCF solution — port of GANSU2's --uhf_stability, extended to
+ * RHF and ROHF.
  *
  * The SCF stops at any stationary point, saddle points included: stretched H2 started
  * from a spin-symmetric guess stays on the RHF curve although a lower UHF solution
@@ -107,6 +108,78 @@ export async function lowestStabilityEigenvalue(p: StabilityProblem): Promise<St
     return sigma;
   };
 
+  return lowestEigenvalue(diag, applyHessian);
+}
+
+/** Rotations of one set of orbitals shared by both spins: [upper, lower] orbital of each. */
+export type OrbitalPair = [number, number];
+
+/**
+ * The same for RHF and ROHF, where one set of orbitals serves both spins. The rotations
+ * connect the closed, open and virtual spaces: nocc = [closed + open, closed].
+ *
+ * With K the rotation, D_s the occupations and F_s the Fock matrices over the orbitals,
+ *   E(K) = E + ½ Σ_s tr(F_s [K,[K,D_s]]) + ½ Σ_s tr(V_s [K,D_s]).
+ * A single spin is not stationary in ROHF, so the first term needs all blocks of F_s.
+ */
+export async function lowestRestrictedStability(
+  p: Omit<StabilityProblem, 'coeff'> & { coeff: Matrix },
+): Promise<StabilityResult | null> {
+  const n = p.numMO;
+  const C = columns(p.coeff, 0, n);
+  const F = p.fock.map(f => matmul(matmulAtB(C, f), C));
+  const [occupied, closed] = p.nocc;
+  const space = (i: number) => (i < closed ? 0 : i < occupied ? 1 : 2);
+
+  const pairs: OrbitalPair[] = [];
+  for (let a = closed; a < n; a++) {
+    for (let i = 0; i < occupied; i++) if (space(a) > space(i)) pairs.push([a, i]);
+  }
+  if (pairs.length === 0) return null;
+
+  // ε_a − ε_i, averaged over the spins as the rest: a doubly occupied orbital then
+  // counts as in the UHF Hessian
+  const diag = new Float64Array(pairs.map(([a, i]) => {
+    let d = 0;
+    F.forEach((f, s) => {
+      if (i < p.nocc[s] && a >= p.nocc[s]) d += 0.5 * (f.data[a * n + a] - f.data[i * n + i]);
+    });
+    return d;
+  }));
+
+  const applyHessian = (x: Float64Array): Float64Array => {
+    const K = generator(pairs, x, n, 1);
+    const Y = p.nocc.map(no => matmul(C, columns(K, 0, no))) as [Matrix, Matrix];
+    const V = p.response(Y).map(v => matmul(matmulAtB(C, v), C));
+    const sigma = new Float64Array(pairs.length);
+    F.forEach((f, s) => {
+      const no = p.nocc[s];
+      const occ = (i: number) => (i < no ? 1 : 0);
+      const FK = matmul(f, K).data, KF = matmul(K, f).data;
+      // [K,D] for the diagonal D
+      const dD = new Matrix(n, n);
+      for (let r = 0; r < n; r++) {
+        for (let q = 0; q < n; q++) dD.data[r * n + q] = K.data[r * n + q] * (occ(q) - occ(r));
+      }
+      const DF = matmul(dD, f).data, FD = matmul(f, dD).data;
+      pairs.forEach(([a, i], k) => {
+        const ai = a * n + i;
+        const w = occ(a) - occ(i);
+        const M = 0.5 * (w * (FK[ai] - KF[ai]) + DF[ai] - FD[ai]);
+        sigma[k] -= 0.5 * (M + w * V[s].data[ai]);
+      });
+    });
+    return sigma;
+  };
+
+  return lowestEigenvalue(diag, applyHessian);
+}
+
+/** Lowest eigenvalue of a symmetric operator by Davidson */
+async function lowestEigenvalue(
+  diag: Float64Array, applyHessian: (x: Float64Array) => Float64Array,
+): Promise<StabilityResult> {
+  const dim = diag.length;
   const V: Float64Array[] = [];
   const S: Float64Array[] = [];
   /** Orthonormalise x against V and append it with its σ; false if nothing is left. */
@@ -220,19 +293,27 @@ function expAntisymmetric(A: Matrix): Matrix {
   return sum;
 }
 
-/**
- * C·exp(θK) for one spin, K[a][i] = x_ai and K[i][a] = −x_ai, where x is that spin's
- * nvir × nocc block. Columns from numMO on (the null directions) are left alone.
- */
-export function rotateOrbitals(C: Matrix, x: Float64Array, nocc: number, numMO: number, theta: number): Matrix {
+/** θK with K[a][i] = x and K[i][a] = −x for every pair (a, i) */
+export function generator(pairs: OrbitalPair[], x: Float64Array, numMO: number, theta: number): Matrix {
   const K = new Matrix(numMO, numMO);
-  for (let a = nocc; a < numMO; a++) {
-    for (let i = 0; i < nocc; i++) {
-      const v = theta * x[(a - nocc) * nocc + i];
-      K.set(a, i, v);
-      K.set(i, a, -v);
-    }
-  }
+  pairs.forEach(([a, i], k) => {
+    const v = theta * x[k];
+    K.set(a, i, v);
+    K.set(i, a, -v);
+  });
+  return K;
+}
+
+/** The pairs of one spin in the order of its nvir × nocc block */
+export function virtualOccupiedPairs(nocc: number, numMO: number): OrbitalPair[] {
+  const pairs: OrbitalPair[] = [];
+  for (let a = nocc; a < numMO; a++) for (let i = 0; i < nocc; i++) pairs.push([a, i]);
+  return pairs;
+}
+
+/** C·exp(K). Columns from K's size on (the null directions) are left alone. */
+export function rotateOrbitals(C: Matrix, K: Matrix): Matrix {
+  const numMO = K.rows;
   const rotated = matmul(columns(C, 0, numMO), expAntisymmetric(K));
   const R = C.clone();
   for (let r = 0; r < C.rows; r++) {

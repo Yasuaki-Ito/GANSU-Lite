@@ -6,13 +6,15 @@ import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, traceProduct } from '../linalg/matmul';
 import { computeERIs, computeLongRangeERIs } from './integrals2e';
-import type { EriBackend } from './hf';
+import type { EriBackend, SCFCallbacks } from './hf';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockRhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
+import { lowestRestrictedStability } from './uhfStability';
 
 export class RHF extends HF {
+  protected readonly methodName = 'RHF';
   private fockMatrix!: Matrix;
   private densityMatrix!: Matrix;
   private coefficientMatrix!: Matrix;
@@ -65,6 +67,34 @@ export class RHF extends HF {
   }
 
   get riData(): RIData | undefined { return this._riData; }
+
+  // ── Internal stability ─────────────────────────────────────────────
+
+  protected afterConvergence(callbacks?: SCFCallbacks) {
+    return this.restartIfUnstable(() => this.analyseStability(), callbacks);
+  }
+
+  private analyseStability() {
+    const { coefficientMatrix: C, fockMatrix: F, numAlphaSpins: no } = this;
+    const rs = this._xcFunctional?.rangeSeparation;
+    const LR = this._eriLR;
+    const eriK = rs && LR
+      ? new ERIStored(this.eri.data.map((v, k) => rs.alpha * v + rs.beta * LR.data[k]), this.numBasis)
+      : undefined;
+    return lowestRestrictedStability({
+      coeff: C, fock: [F, F], nocc: [no, no], numMO: this.numMO,
+      response: this.stabilityResponse([C, C], this.eri, eriK, this._riData),
+    });
+  }
+
+  protected clearOrbitals() {
+    this.coefficientMatrix = undefined!;
+  }
+
+  protected orbitalState() {
+    const { coefficientMatrix, densityMatrix, fockMatrix, energy, _lastVxc, _orbitalEnergies } = this;
+    return { coefficientMatrix, densityMatrix, fockMatrix, energy, _lastVxc, _orbitalEnergies };
+  }
 
   protected commutatorErrors(): Matrix[] {
     return [this.projectError(this.commutator(this.fockMatrix, this.densityMatrix))];

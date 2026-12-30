@@ -11,6 +11,12 @@ import type { SCFAccelMethod, SCFAccelParams, SCFAccelerator } from './scfAccele
 import { createAccelerator } from './accelFactory';
 import type { XCFunctional } from './xcFunctional';
 import type { GridPoint, GridLevel } from './grid';
+import type { RIData } from './ri';
+import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
+import { XCResponse } from './xcResponse';
+import {
+  columns, symmetricProduct, UNSTABLE_THRESHOLD, type ResponseBuilder, type StabilityResult,
+} from './uhfStability';
 
 export type EriBackend = 'auto' | 'js' | 'wasm';
 export type EriAlgorithm = 'auto' | 'md' | 'os' | 'rys' | 'hgp';
@@ -52,6 +58,7 @@ export abstract class HF {
   protected eriBackend: EriBackend = 'auto';
   protected scfAccelerator?: SCFAccelerator;
 
+  protected abstract readonly methodName: 'RHF' | 'UHF' | 'ROHF';
   protected readonly convergenceThreshold = 1e-8;
   /** RMS change of the density matrices required along with the energy */
   protected readonly densityThreshold = 1e-6;
@@ -326,14 +333,157 @@ export abstract class HF {
     this.guessInitialFockMatrix();
   }
 
+  // ── Internal stability ─────────────────────────────────────────────
+
+  /** The lowest converged solution left so far for being unstable */
+  protected lowestSaddle?: { energy: number; restore: () => void };
+
+  /** RHF, UHF, ROHF or their KS counterparts */
+  protected get label(): string {
+    return this.isDFT ? this.methodName.replace('HF', 'KS') : this.methodName;
+  }
+
+  /** The members that make up the converged state */
+  protected abstract orbitalState(): object;
+
   /**
-   * Called when the SCF has converged. A subclass that finds a way further down leaves
-   * its orbitals, density, Fock matrices and energy at the new starting point and
-   * returns true: the SCF then goes on from there. Returning false must leave the
-   * state untouched.
+   * Called when the SCF has converged. A subclass that finds a way further down says how
+   * the SCF goes on: 'continue' from the orbitals, density, Fock matrices and energy it has
+   * left here, or 'restart' from the density and its Fock matrices alone. Returning false
+   * must leave the state untouched.
    */
-  protected async afterConvergence(_callbacks?: SCFCallbacks): Promise<boolean> {
-    return false;
+  protected abstract afterConvergence(callbacks?: SCFCallbacks): Promise<false | 'continue' | 'restart'>;
+
+  /** Atomic densities (SAD), for a second start of RHF and ROHF */
+  protected atomicDensity?: () => Matrix;
+  private restarted = false;
+
+  setAtomicDensity(density: () => Matrix) {
+    this.atomicDensity = density;
+  }
+
+  /** Forget the orbitals, as before the first iteration (RHF, ROHF) */
+  protected clearOrbitals(): void {}
+
+  /**
+   * RHF and ROHF from the bare core or GWH guess often fill the wrong orbitals (N2/STO-3G:
+   * 0.7 Eh too high), which leaves a saddle point. Then start once more from the atomic
+   * densities; the lower solution is kept. The instability itself is not followed as in UHF:
+   * it also leads to solutions of broken symmetry, such as an N2+ with a dipole moment. A
+   * given density (SAD, or a neighbouring geometry) is trusted.
+   */
+  protected async restartIfUnstable(
+    analyse: () => Promise<StabilityResult | null>, callbacks?: SCFCallbacks,
+  ): Promise<false | 'restart'> {
+    if (this.initialDensityGuess || !this.atomicDensity || this.restarted) return false;
+    if (this._xcFunctional?.type !== 'meta-GGA') { // no response of these functionals: always restart
+      const result = await analyse();
+      if (!result) return false;
+      const unstable = result.eigenvalue < UNSTABLE_THRESHOLD;
+      callbacks?.onProgress?.(
+        `${this.label} stability: lowest Hessian eigenvalue ${result.eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})`,
+      );
+      if (!unstable) return false;
+    }
+    this.restarted = true;
+    this.lowestSaddle = { energy: this.getTotalEnergy(), restore: this.saveState() };
+    callbacks?.onProgress?.('This may not be the lowest solution: SCF starts again from atomic densities (SAD)');
+    this.clearOrbitals();
+    this.setInitialDensity(this.atomicDensity());
+    await this.computeFockMatrix();
+    return 'restart';
+  }
+
+  /** Remember the converged state; the returned function puts it back. */
+  protected saveState(): () => void {
+    const { _xcEnergy, _gridElectrons } = this;
+    const state = { ...this.orbitalState(), _xcEnergy, _gridElectrons };
+    return () => { Object.assign(this, state); };
+  }
+
+  /** Response of the Fock matrices to a first-order change of the orbitals (one set per spin) */
+  protected stabilityResponse(
+    coeff: [Matrix, Matrix], eri: ERIStored, rangeSeparated?: ERIStored, ri?: RIData,
+  ): ResponseBuilder {
+    const Cocc = [columns(coeff[0], 0, this.numAlphaSpins), columns(coeff[1], 0, this.numBetaSpins)];
+    const xc = this._xcFunctional;
+    const twoElectron = this.twoElectronResponse(
+      xc ? xc.exactExchangeFraction : 1, Cocc, eri, rangeSeparated, ri);
+    if (!xc) return twoElectron;
+
+    // The coarse grid is enough here: eigenvalues move by ~1e-3 at most, and whether a
+    // rotation really goes down is decided by energies on the target grid.
+    const grid = this._coarseGrid ?? this._grid!;
+    const kernel = new XCResponse(xc, grid, this.primitiveShells, this.normFactors, this.numBasis, Cocc);
+    return (Y) => {
+      const V = twoElectron(Y), Vxc = kernel.apply(Y);
+      return [V[0].addMatrix(Vxc[0]), V[1].addMatrix(Vxc[1])];
+    };
+  }
+
+  /** J[δD_α + δD_β] − exchange · K[δD_s], by the same route as the Fock matrix */
+  private twoElectronResponse(
+    exchange: number, Cocc: Matrix[], eri: ERIStored, rangeSeparated?: ERIStored, ri?: RIData,
+  ): ResponseBuilder {
+    const n = this.numBasis;
+    if (ri) {
+      const X = Cocc.map(C => ri.halfTransform(C));
+      return (Y) => {
+        const J = ri.buildCoulomb(symmetricProduct(Y[0], Cocc[0]).addMatrix(symmetricProduct(Y[1], Cocc[1])));
+        if (exchange === 0) return [J, J];
+        const V = (s: 0 | 1) => {
+          const K = ri.buildExchangeSymmetric(X[s], ri.halfTransform(Y[s]), Cocc[s].cols);
+          return J.subMatrix(exchange === 1 ? K : K.scale(exchange));
+        };
+        return [V(0), V(1)];
+      };
+    }
+
+    const eriK = rangeSeparated ?? eri;
+    if (rangeSeparated) exchange = 1; // the fractions are in the integrals
+    const zero = new Matrix(n, n);
+    return (Y) => {
+      const Da = symmetricProduct(Y[0], Cocc[0]);
+      const Db = symmetricProduct(Y[1], Cocc[1]);
+      const Dt = Da.addMatrix(Db);
+      if (exchange !== 1) { // K is linear in the spin densities
+        for (let k = 0; k < n * n; k++) { Da.data[k] *= exchange; Db.data[k] *= exchange; }
+      }
+
+      if (this.eriBackend !== 'js' && isWasmAvailable()) {
+        let v = computeFockUhfWasm(
+          eriK.data, Da.data, Db.data, (rangeSeparated ? zero : Dt).data, zero.data, n,
+        );
+        if (v && rangeSeparated) { // J has integrals of its own: add it to −K
+          const J = computeFockUhfWasm(eri.data, zero.data, zero.data, Dt.data, zero.data, n);
+          v = J && {
+            fockAlpha: J.fockAlpha.map((x, k) => x + v!.fockAlpha[k]),
+            fockBeta: J.fockBeta.map((x, k) => x + v!.fockBeta[k]),
+          };
+        }
+        if (v) return [new Matrix(n, n, v.fockAlpha), new Matrix(n, n, v.fockBeta)];
+      }
+
+      const Va = new Matrix(n, n);
+      const Vb = new Matrix(n, n);
+      for (let i = 0; i < n; i++) {
+        for (let j = i; j < n; j++) {
+          let J = 0, Ka = 0, Kb = 0;
+          for (let k = 0; k < n; k++) {
+            for (let l = 0; l < n; l++) {
+              const kl = k * n + l;
+              const Kij = eriK.get(i, k, j, l);
+              J += Dt.data[kl] * eri.get(i, j, k, l);
+              Ka += Da.data[kl] * Kij;
+              Kb += Db.data[kl] * Kij;
+            }
+          }
+          Va.set(i, j, J - Ka); Va.set(j, i, J - Ka);
+          Vb.set(i, j, J - Kb); Vb.set(j, i, J - Kb);
+        }
+      }
+      return [Va, Vb];
+    };
   }
 
   /**
@@ -349,6 +499,21 @@ export abstract class HF {
 
   /** Run the SCF procedure */
   async solve(callbacks?: SCFCallbacks): Promise<number> {
+    this.lowestSaddle = undefined;
+    this.restarted = false;
+    const energy = await this.iterate(callbacks);
+
+    // The SCF is not a descent: going on, it can still end above the point it left.
+    const saddle = this.lowestSaddle as { energy: number; restore: () => void } | undefined;
+    if (!saddle || energy <= saddle.energy + 1e-7) return energy;
+    saddle.restore();
+    callbacks?.onProgress?.(
+      `Warning: the SCF ended higher (E = ${energy.toFixed(10)}); back to the lowest converged, unstable solution`,
+    );
+    return this.getTotalEnergy();
+  }
+
+  private async iterate(callbacks?: SCFCallbacks): Promise<number> {
     if (callbacks?.eriBackend) this.eriBackend = callbacks.eriBackend;
     const accelMethod = callbacks?.scfAccelMethod ?? 'diis';
     this.scfAccelerator = createAccelerator(accelMethod, callbacks?.scfAccelParams);
@@ -434,7 +599,8 @@ export abstract class HF {
         this.scfAccelerator.reset(this.spinDensities() !== null);
         quietIters = 0;
       } else if (stationary) {
-        if (!await this.afterConvergence(callbacks)) {
+        const next = await this.afterConvergence(callbacks);
+        if (!next) {
           callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
           callbacks?.onPhase?.('scf', 'done');
           return totalEnergy;
@@ -444,6 +610,10 @@ export abstract class HF {
         prevDensities = null;
         quietIters = 0;
         iterLimit = iter + 1 + this.maxIter;
+        if (next === 'restart') {
+          prevEnergy = 0;
+          continue;
+        }
         energy = this.getTotalEnergy() - this.nuclearRepulsionEnergy;
       }
 

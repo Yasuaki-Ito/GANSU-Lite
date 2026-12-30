@@ -86,8 +86,8 @@ export async function computeNumericalHessian(
   const nAtom = atomicNumbers.length;
   const n3 = 3 * nAtom;
 
-  /** Run SCF + gradient + dipole at given coordinates */
-  async function evalGradDipole(coords: Float64Array): Promise<{ grad: Float64Array; dipole: [number, number, number] }> {
+  /** Converged SCF at given coordinates */
+  async function solveAt(coords: Float64Array, guess?: Matrix): Promise<{ mol: Molecular; rhf: RHF }> {
     const atoms: Atom[] = atomicNumbers.map((z, i) => ({
       atomicNumber: z,
       coordinate: { x: coords[3 * i], y: coords[3 * i + 1], z: coords[3 * i + 2] },
@@ -104,7 +104,19 @@ export async function computeNumericalHessian(
       );
       rhf.setRIData(riData);
     }
+    if (guess) rhf.setInitialDensityGuess(guess);
     await rhf.solve({ eriBackend: 'auto', tightConvergence: true });
+    return { mol, rhf };
+  }
+
+  // Every displaced point starts from this density and so stays in the same electronic state
+  onProgress?.('SCF for reference...');
+  await new Promise<void>(r => setTimeout(r, 0));
+  const reference = (await solveAt(refCoords)).rhf.density;
+
+  /** Run SCF + gradient + dipole at given coordinates */
+  async function evalGradDipole(coords: Float64Array): Promise<{ grad: Float64Array; dipole: [number, number, number] }> {
+    const { mol, rhf } = await solveAt(coords, reference);
     const nocc = mol.numAlphaSpins;
     const dftCtx = (dftConfig && rhf.xcFunctional && rhf.grid)
       ? { functional: rhf.xcFunctional, grid: rhf.grid }

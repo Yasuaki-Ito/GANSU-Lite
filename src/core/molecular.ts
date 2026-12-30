@@ -28,7 +28,7 @@ export class Molecular {
   /** Functions in the variational basis: the spherical count if pure, else numBasis. */
   readonly numSpherical: number;
 
-  constructor(atoms: Atom[], basisSet: BasisSet, charge = 0, betaToAlpha = 0) {
+  constructor(atoms: Atom[], readonly basisSet: BasisSet, charge = 0, betaToAlpha = 0) {
     this.atoms = atoms;
     if (atoms.length === 0) throw new Error('No atoms given');
 
