@@ -661,6 +661,11 @@ export abstract class HF {
     callbacks?.onPhase?.('integrals', 'done');
   }
 
+  /** Damping and level shift, chosen by the user, take plain steps already */
+  private get stepsOnly(): boolean {
+    return ['Damping', 'Level Shift'].includes(this.scfAccelerator!.name);
+  }
+
   /** The SCF iterations, from the Fock matrices of the starting point */
   private async runSCF(callbacks?: SCFCallbacks): Promise<{ energy: number; converged: boolean; iterations: number }> {
     this.scfAccelerator = createAccelerator(callbacks?.scfAccelMethod ?? 'diis', callbacks?.scfAccelParams);
@@ -669,6 +674,9 @@ export abstract class HF {
     let quietIters = 0; // consecutive iterations with a stationary energy
     let iterLimit = this.maxIter;
     if (this.spinDensities()) this.scfAccelerator.reset(true);
+    let sinceStart = 0; // iterations with the current accelerator
+    let descent: 'steps' | 'done' | undefined;
+    let shift = 0.3;
 
     for (let iter = 0; iter < iterLimit; iter++) {
       this.computeCoefficientMatrix();
@@ -714,6 +722,8 @@ export abstract class HF {
           callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
           return { energy: totalEnergy, converged: true, iterations: iter + 1 };
         }
+        sinceStart = 0;
+        descent = undefined;
         // The accelerator's history leads back to the point just left
         this.scfAccelerator.reset(true);
         prevDensities = null;
@@ -730,6 +740,28 @@ export abstract class HF {
         // accelerator's fresh history, where it makes the next steps stall
         await this.computeFockMatrix();
         this.computeEnergy();
+      }
+      // Extrapolation can wander for good between states of similar energy (CN and NO in UHF).
+      // Then go downhill by plain steps with a level shift, and extrapolate again close to the
+      // solution. Calculations that converge normally never get here. ROHF has its own version;
+      // RHF gains nothing from it.
+      sinceStart++;
+      if (this.methodName === 'UHF' && descent !== 'done' && (descent || !this.stepsOnly && sinceStart >= 40)) {
+        const residual = Math.max(...this.commutatorErrors().map(e => e.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0)));
+        if (!descent && residual > 1e-2) {
+          descent = 'steps';
+          shift = 0.3;
+          callbacks?.onProgress?.('SCF does not settle: small steps with a level shift, then DIIS again');
+          iterLimit = iter + 1 + this.maxIter;
+        } else if (descent && residual < 1e-3) {
+          descent = 'done';
+          this.scfAccelerator = createAccelerator('diis');
+          this.scfAccelerator.reset(this.spinDensities() !== null);
+        } else if (descent) {
+          // A step that raised the energy was too long
+          shift = deltaE > 1e-7 ? Math.min(2 * shift, 10) : Math.max(0.8 * shift, 0.05);
+        }
+        if (descent === 'steps') this.scfAccelerator = createAccelerator('level-shift', { levelShift: shift });
       }
       this.updateFockMatrix();
       prevEnergy = energy;

@@ -1,4 +1,4 @@
-import{e as V}from"./escapeHtml-jWC1LhoW.js";import{p as D}from"./parseXYZ-Cs-zqpqZ.js";import{h as A,g as Z}from"./ri-BqmUtBUc.js";import{a as j,H as _,b as U}from"./theoryControls-CKiH61v7.js";import{i as X,c as Y,r as J,t as d,a as Q,b as W,g as ee,d as te}from"./nav-g_qXphP0.js";import{e as oe}from"./radioGroup-C7LT8iiA.js";const O=[{id:"h2",labelKey:"conv.scenH2",descKey:"conv.descH2",charge:0,mult:1,xyz:`2
+import{e as V}from"./escapeHtml-jWC1LhoW.js";import{p as D}from"./parseXYZ-Bzols8Us.js";import{h as A,g as Z}from"./ri-1NSmChdR.js";import{a as j,H as _,b as U}from"./theoryControls-DDe_QWsK.js";import{i as X,c as Y,r as J,t as d,a as Q,b as W,g as ee,d as te}from"./nav-g_qXphP0.js";import{e as oe}from"./radioGroup-C7LT8iiA.js";const O=[{id:"h2",labelKey:"conv.scenH2",descKey:"conv.descH2",charge:0,mult:1,xyz:`2
 H2
 H  0.0  0.0  0.0
 H  0.0  0.0  0.740000`},{id:"hf",labelKey:"conv.scenHF",descKey:"conv.descHF",charge:0,mult:1,xyz:`2

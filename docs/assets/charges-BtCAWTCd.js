@@ -1,4 +1,4 @@
-import"./escapeHtml-jWC1LhoW.js";import{p as A}from"./parseXYZ-Cs-zqpqZ.js";import{h as j,c as I,B as K,g as G}from"./ri-BqmUtBUc.js";import{a as P,b as D}from"./theoryControls-CKiH61v7.js";import{a as U,b as Y}from"./properties-DEn6fQz-.js";import{i as _,c as V,r as Q,t as i,a as W,b as X,g as Z}from"./nav-g_qXphP0.js";import{e as J}from"./radioGroup-C7LT8iiA.js";import{a as ee}from"./moleculeViewer3D-BjRnO1wC.js";const z=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
+import"./escapeHtml-jWC1LhoW.js";import{p as A}from"./parseXYZ-Bzols8Us.js";import{h as j,c as I,B as K,g as G}from"./ri-1NSmChdR.js";import{a as P,b as D}from"./theoryControls-DDe_QWsK.js";import{a as U,b as Y}from"./properties-FJBG3bti.js";import{i as _,c as V,r as Q,t as i,a as W,b as X,g as Z}from"./nav-g_qXphP0.js";import{e as J}from"./radioGroup-C7LT8iiA.js";import{a as ee}from"./moleculeViewer3D-BmcWGI0X.js";const z=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
 H2
 H  0.0  0.0  0.0
 H  0.0  0.0  0.740000`},{id:"n2",labelKey:"chg.scenN2",descKey:"chg.descN2",category:"homo",charge:0,mult:1,xyz:`2
