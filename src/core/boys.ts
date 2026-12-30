@@ -1,33 +1,87 @@
-/** Boys function — port of GANSU boys.hpp */
+/**
+ * Boys function F_n(x) = ∫₀¹ t^(2n) exp(-x t²) dt, accurate to about machine precision
+ * (relative) for all orders.
+ *
+ * x < 32 : F_n of the highest order from a Taylor expansion around the nearest grid point,
+ *          lower orders from the downward recurrence. Every term of that recurrence is
+ *          positive, so it does not lose digits.
+ * x >= 32: F_0 = √(π/x)/2 (the missing erfc(√x) is below 1e-15) and the upward recurrence,
+ *          which is stable for x > n.
+ *
+ * Keep in step with wasm-eri/src/boys.rs.
+ */
 
-import { BOYS_GRID } from '../data/boysGrid';
-import { A_TR, B_TR, LUT_XI_INTERVAL, LUT_NUM_XI, LUT_K_MAX } from './constants';
+const X_MAX = 32;            // end of the tabulated range
+const POINTS_PER_UNIT = 32;  // grid spacing 1/32, so |Δx| <= 1/64
+const N_POINTS = X_MAX * POINTS_PER_UNIT + 1;
+const N_MAX = 30;            // highest order served from the table
+const N_ORDERS = N_MAX + 6;  // the Taylor expansion needs orders n … n+5
 
-const A_RS = 0.064048916778075;
-const B_RS = 28.487431543672;
-// Maclaurin expansion parameters (reserved for future use)
-// const AA = 0.03768724;
-// const BB = 0.60549623;
-// const CC = 6.32743473;
-// const DD = 10.350421;
+let grid: Float64Array | null = null;
 
-/** Approximate erf(x) via Abramowitz-Stegun 7.1.26 (max error ~1.5e-7) */
-function erf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const t = 1.0 / (1.0 + 0.3275911 * Math.abs(x));
-  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return sign * y;
+/** F_n(x) from the convergent series e^(-x) Σ_k (2x)^k / [(2n+1)(2n+3)…(2n+2k+1)] (all terms positive). */
+function boysSeries(n: number, x: number): number {
+  let term = 1 / (2 * n + 1);
+  let sum = term;
+  for (let k = 1; term > 1e-17 * sum; k++) {
+    term *= (2 * x) / (2 * n + 2 * k + 1);
+    sum += term;
+  }
+  return Math.exp(-x) * sum;
 }
 
-/** Single Boys function F_n(x) */
-export function boysFunction(n: number, x: number): number {
-  if (x === 0.0) {
-    return 1.0 / (2 * n + 1);
+/** Table of F_n(i/32), stored as grid[i * N_ORDERS + n]; built on first use (about a millisecond). */
+function buildGrid(): Float64Array {
+  const g = new Float64Array(N_POINTS * N_ORDERS);
+  for (let i = 0; i < N_POINTS; i++) {
+    const x = i / POINTS_PER_UNIT, ex = Math.exp(-x), row = i * N_ORDERS;
+    let f = boysSeries(N_ORDERS - 1, x);
+    g[row + N_ORDERS - 1] = f;
+    for (let n = N_ORDERS - 1; n > 0; n--) {
+      f = (2 * x * f + ex) / (2 * n - 1);
+      g[row + n - 1] = f;
+    }
   }
-  if (x < A_TR * n + B_TR) {
-    return taylorInterpolation(n, x);
+  return g;
+}
+
+/** Compute Boys functions F_0(x), F_1(x), ..., F_n(x) */
+export function boysAll(n: number, x: number): Float64Array {
+  const boys = new Float64Array(n + 1);
+
+  if (x < X_MAX) {
+    let f: number;
+    if (n <= N_MAX) {
+      grid ??= buildGrid();
+      const i = Math.round(x * POINTS_PER_UNIT);
+      const d = i / POINTS_PER_UNIT - x;  // F_n(x) = Σ_k F_(n+k)(x_i) d^k / k!
+      const p = i * N_ORDERS + n;
+      f = grid[p] + d * (grid[p + 1] + d / 2 * (grid[p + 2] + d / 3 * (grid[p + 3]
+        + d / 4 * (grid[p + 4] + d / 5 * grid[p + 5]))));
+    } else {
+      f = boysSeries(n, x);
+    }
+    boys[n] = f;
+    if (n > 0) {
+      const ex = Math.exp(-x), x2 = 2 * x;
+      for (let j = n; j > 0; j--) {
+        f = (x2 * f + ex) / (2 * j - 1);
+        boys[j - 1] = f;
+      }
+    }
+  } else {
+    // exp(-x) no longer contributes to F_n beyond x ≈ 38 + 3n
+    const ex = x < 38 + 3 * n ? Math.exp(-x) : 0;
+    const recip2x = 0.5 / x;
+    let f = 0.5 * Math.sqrt(Math.PI / x);
+    boys[0] = f;
+    for (let j = 1; j <= n; j++) {
+      f = ((2 * j - 1) * f - ex) * recip2x;
+      boys[j] = f;
+    }
   }
-  return recurrenceSemiInfinite(n, x);
+
+  return boys;
 }
 
 /** Range-separated Boys function for erf(ωr)/r (long-range) Coulomb operator.
@@ -50,90 +104,4 @@ export function boysAllOmega(n: number, x: number, eta: number, omega: number): 
     factor *= xi; // ξ^(j+1+1/2) for next iteration
   }
   return result;
-}
-
-/** Compute Boys functions F_0(x), F_1(x), ..., F_n(x) */
-export function boysAll(n: number, x: number): Float64Array {
-  const boys = new Float64Array(n + 1);
-
-  if (x === 0.0) {
-    for (let j = 0; j <= n; j++) boys[j] = 1.0 / (2 * j + 1);
-    return boys;
-  }
-
-  if (x < A_TR * n + B_TR) {
-    // Taylor interpolation for all orders
-    taylorInterpolationAll(n, x, boys);
-  } else {
-    // Recurrence from semi-infinite
-    recurrenceSemiInfiniteAll(n, x, boys);
-  }
-
-  return boys;
-}
-
-function taylorInterpolation(n: number, x: number): number {
-  const xIdx = Math.min(Math.round(x / LUT_XI_INTERVAL), LUT_NUM_XI - 1);
-  const deltaX = x - LUT_XI_INTERVAL * xIdx;
-  let numerator = 1.0;
-  let factorial = 1;
-  let Fx = BOYS_GRID[LUT_NUM_XI * n + xIdx];
-
-  for (let k = 1; k <= LUT_K_MAX; k++) {
-    numerator *= -deltaX;
-    factorial *= k;
-    Fx += (BOYS_GRID[LUT_NUM_XI * (n + k) + xIdx] * numerator) / factorial;
-  }
-  return Fx;
-}
-
-function taylorInterpolationAll(n: number, x: number, boys: Float64Array) {
-  const xIdx = Math.min(Math.round(x / LUT_XI_INTERVAL), LUT_NUM_XI - 1);
-  const deltaX = x - LUT_XI_INTERVAL * xIdx;
-
-  for (let j = 0; j <= n; j++) {
-    let numerator = 1.0;
-    let factorial = 1;
-    let Fx = BOYS_GRID[LUT_NUM_XI * j + xIdx];
-
-    for (let k = 1; k <= LUT_K_MAX; k++) {
-      numerator *= -deltaX;
-      factorial *= k;
-      Fx += (BOYS_GRID[LUT_NUM_XI * (j + k) + xIdx] * numerator) / factorial;
-    }
-    boys[j] = Fx;
-  }
-}
-
-function recurrenceSemiInfinite(n: number, x: number): number {
-  let expNegX = 0.0;
-  const recip2x = 1.0 / (2.0 * x);
-  let Fx = 0.5 * Math.sqrt(Math.PI / x);
-
-  if (x < A_RS * n + B_RS) {
-    expNegX = Math.exp(-x);
-    Fx *= erf(Math.sqrt(x));
-  }
-
-  for (let j = 1; j <= n; j++) {
-    Fx = ((2 * j - 1) * Fx - expNegX) * recip2x;
-  }
-  return Fx;
-}
-
-function recurrenceSemiInfiniteAll(n: number, x: number, boys: Float64Array) {
-  let expNegX = 0.0;
-  const recip2x = 1.0 / (2.0 * x);
-  let Fx = 0.5 * Math.sqrt(Math.PI / x);
-
-  if (x < A_RS * n + B_RS) {
-    expNegX = Math.exp(-x);
-    Fx *= erf(Math.sqrt(x));
-  }
-
-  boys[0] = Fx;
-  for (let j = 1; j <= n; j++) {
-    Fx = ((2 * j - 1) * Fx - expNegX) * recip2x;
-    boys[j] = Fx;
-  }
 }

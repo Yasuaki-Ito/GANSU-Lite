@@ -1,5 +1,4 @@
 mod boys;
-mod boys_grid;
 mod fock;
 mod cphf;
 mod grad;

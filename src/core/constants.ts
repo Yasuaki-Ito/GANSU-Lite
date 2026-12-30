@@ -12,15 +12,6 @@ export function bohrToAngstrom(b: number): number {
   return b * BOHR_TO_ANGSTROM;
 }
 
-// Boys function parameters (from parameters.h)
-export const A_TR = 0.352905920120321;
-export const B_TR = 0.015532762923351;
-export const LUT_N_RANGE = 24;
-export const LUT_XI_RANGE = 32.0;
-export const LUT_XI_INTERVAL = 0.03125;
-export const LUT_NUM_XI = 1024;
-export const LUT_K_MAX = 5;
-
 // Normalization constants
 export const TWO_TIMES_PI_TO_THE_2_POINT_5_TH_POWER = 34.986836655249725;
 

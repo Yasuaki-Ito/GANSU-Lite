@@ -1,76 +1,84 @@
-/// Boys function — port of GANSU boys.hpp / boys.ts
+/// Boys function F_n(x) = ∫₀¹ t^(2n) exp(-x t²) dt, accurate to about machine precision
+/// (relative) for all orders.
+///
+/// x < 32 : F_n of the highest order from a Taylor expansion around the nearest grid point,
+///          lower orders from the downward recurrence. Every term of that recurrence is
+///          positive, so it does not lose digits.
+/// x >= 32: F_0 = √(π/x)/2 (the missing erfc(√x) is below 1e-15) and the upward recurrence,
+///          which is stable for x > n.
+///
+/// Keep in step with src/core/boys.ts.
 
-use crate::boys_grid::BOYS_GRID;
+use std::sync::OnceLock;
 
-const A_TR: f64 = 0.352905920120321;
-const B_TR: f64 = 0.015532762923351;
-const A_RS: f64 = 0.064048916778075;
-const B_RS: f64 = 28.487431543672;
-const LUT_XI_INTERVAL: f64 = 0.03125;
-const LUT_NUM_XI: usize = 1024;
-const LUT_K_MAX: usize = 5;
-const LUT_N_RANGE: usize = 24;
+const X_MAX: f64 = 32.0; // end of the tabulated range
+const POINTS_PER_UNIT: f64 = 32.0; // grid spacing 1/32, so |Δx| <= 1/64
+const N_POINTS: usize = 32 * 32 + 1;
+const N_MAX: usize = 30; // highest order served from the table
+const N_ORDERS: usize = N_MAX + 6; // the Taylor expansion needs orders n … n+5
 
-/// Approximate erf(x) via Abramowitz-Stegun 7.1.26
-fn erf_approx(x: f64) -> f64 {
-    let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let t = 1.0 / (1.0 + 0.3275911 * x.abs());
-    let y = 1.0
-        - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t
-            + 0.254829592)
-            * t
-            * (-x * x).exp();
-    sign * y
+/// Table of F_n(i/32), stored as grid[i * N_ORDERS + n]; built on first use.
+static GRID: OnceLock<Vec<f64>> = OnceLock::new();
+
+/// F_n(x) from the convergent series e^(-x) Σ_k (2x)^k / [(2n+1)(2n+3)…(2n+2k+1)] (all terms positive).
+fn boys_series(n: usize, x: f64) -> f64 {
+    let mut term = 1.0 / (2 * n + 1) as f64;
+    let mut sum = term;
+    let mut k = 1;
+    while term > 1e-17 * sum {
+        term *= 2.0 * x / (2 * n + 2 * k + 1) as f64;
+        sum += term;
+        k += 1;
+    }
+    (-x).exp() * sum
+}
+
+fn build_grid() -> Vec<f64> {
+    let mut g = vec![0.0; N_POINTS * N_ORDERS];
+    for i in 0..N_POINTS {
+        let x = i as f64 / POINTS_PER_UNIT;
+        let ex = (-x).exp();
+        let row = i * N_ORDERS;
+        let mut f = boys_series(N_ORDERS - 1, x);
+        g[row + N_ORDERS - 1] = f;
+        for n in (1..N_ORDERS).rev() {
+            f = (2.0 * x * f + ex) / (2 * n - 1) as f64;
+            g[row + n - 1] = f;
+        }
+    }
+    g
 }
 
 /// Compute Boys functions F_0(x) through F_n(x) into `boys` slice.
 pub fn boys_all(n: usize, x: f64, boys: &mut [f64]) {
-    if x == 0.0 {
-        for j in 0..=n {
-            boys[j] = 1.0 / (2 * j + 1) as f64;
+    if x < X_MAX {
+        let mut f = if n <= N_MAX {
+            let grid = GRID.get_or_init(build_grid);
+            let i = (x * POINTS_PER_UNIT + 0.5) as usize;
+            let d = i as f64 / POINTS_PER_UNIT - x; // F_n(x) = Σ_k F_(n+k)(x_i) d^k / k!
+            let g = &grid[i * N_ORDERS + n..i * N_ORDERS + n + 6];
+            g[0] + d * (g[1] + d / 2.0 * (g[2] + d / 3.0 * (g[3] + d / 4.0 * (g[4] + d / 5.0 * g[5]))))
+        } else {
+            boys_series(n, x)
+        };
+        boys[n] = f;
+        if n > 0 {
+            let ex = (-x).exp();
+            let x2 = 2.0 * x;
+            for j in (1..=n).rev() {
+                f = (x2 * f + ex) / (2 * j - 1) as f64;
+                boys[j - 1] = f;
+            }
         }
-        return;
-    }
-
-    if x < A_TR * n as f64 + B_TR {
-        taylor_interpolation_all(n, x, boys);
     } else {
-        recurrence_semi_infinite_all(n, x, boys);
-    }
-}
-
-fn taylor_interpolation_all(n: usize, x: f64, boys: &mut [f64]) {
-    let x_idx = ((x / LUT_XI_INTERVAL).round() as usize).min(LUT_NUM_XI - 1);
-    let delta_x = x - LUT_XI_INTERVAL * x_idx as f64;
-
-    for j in 0..=n {
-        let mut numerator = 1.0_f64;
-        let mut factorial = 1_u64;
-        let mut fx = BOYS_GRID[LUT_NUM_XI * j + x_idx];
-
-        let k_max = LUT_K_MAX.min(LUT_N_RANGE - j);
-        for k in 1..=k_max {
-            numerator *= -delta_x;
-            factorial *= k as u64;
-            fx += BOYS_GRID[LUT_NUM_XI * (j + k) + x_idx] * numerator / factorial as f64;
+        // exp(-x) no longer contributes to F_n beyond x ≈ 38 + 3n
+        let ex = if x < 38.0 + 3.0 * n as f64 { (-x).exp() } else { 0.0 };
+        let recip2x = 0.5 / x;
+        let mut f = 0.5 * (std::f64::consts::PI / x).sqrt();
+        boys[0] = f;
+        for j in 1..=n {
+            f = ((2 * j - 1) as f64 * f - ex) * recip2x;
+            boys[j] = f;
         }
-        boys[j] = fx;
-    }
-}
-
-fn recurrence_semi_infinite_all(n: usize, x: f64, boys: &mut [f64]) {
-    let mut exp_neg_x = 0.0_f64;
-    let recip2x = 1.0 / (2.0 * x);
-    let mut fx = 0.5 * (std::f64::consts::PI / x).sqrt();
-
-    if x < A_RS * n as f64 + B_RS {
-        exp_neg_x = (-x).exp();
-        fx *= erf_approx(x.sqrt());
-    }
-
-    boys[0] = fx;
-    for j in 1..=n {
-        fx = ((2 * j - 1) as f64 * fx - exp_neg_x) * recip2x;
-        boys[j] = fx;
     }
 }
