@@ -11,7 +11,7 @@ import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
-import { lowestRestrictedStability, swapColumns } from './uhfStability';
+import { lowestRestrictedStability, rotateOrbitals, swapColumns } from './uhfStability';
 
 export class ROHF extends HF {
   protected readonly methodName = 'ROHF';
@@ -239,6 +239,13 @@ export class ROHF extends HF {
   protected swapOrbitals(i: number, a: number) {
     this.coeff = swapColumns(this.coeff, i, a);
     this.coeffOrth = swapColumns(this.coeffOrth!, i, a);
+    this.scfIter = 0;
+    this.descent = undefined;
+  }
+
+  protected rotateOrbitals(K: Matrix) {
+    this.coeff = rotateOrbitals(this.coeff, K);
+    this.coeffOrth = rotateOrbitals(this.coeffOrth!, K);
     this.scfIter = 0;
     this.descent = undefined;
   }

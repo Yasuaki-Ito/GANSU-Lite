@@ -37,12 +37,15 @@ import { computeXCKernelMatrix } from './xcKernel';
 import { transformERItoMO } from './cphf';
 import { transformERItoMOWasm, isTransformERItoMOWasmAvailable } from './eriWasm';
 import type { CISExcitedState } from './cis';
+import { averageDegenerateStrengths, cutsDegenerateSet, SAME_ENERGY_GRID } from './degenerateStates';
 
 const HA_TO_EV = 27.211386245988;
 
 export interface TDDFTResult {
   states: CISExcitedState[];
   isTriplet: boolean;
+  /** The last state has a degenerate partner that is not listed */
+  cutsSet: boolean;
   method?: 'TDA' | 'Casida';
 }
 
@@ -299,6 +302,9 @@ export function computeTDDFT(
     });
   }
 
+  averageDegenerateStrengths(states);
+
   onProgress?.(`${tag}: ${actualStates} states computed`);
-  return { states, isTriplet, method: useFullCasida ? 'Casida' : 'TDA' };
+  const cutsSet = cutsDegenerateSet(states, eigenvalues[actualStates], SAME_ENERGY_GRID);
+  return { states, isTriplet, cutsSet, method: useFullCasida ? 'Casida' : 'TDA' };
 }

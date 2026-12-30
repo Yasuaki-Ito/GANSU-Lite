@@ -115,6 +115,8 @@ export interface WorkerResult {
   energyComponents?: { oneElectron: number; twoElectron: number; kinetic: number; nuclearAttraction: number };
   cisStates?: CISExcitedState[];
   excitedTriplet?: boolean;
+  /** The last excited state has a degenerate partner that is not listed */
+  cisCutsSet?: boolean;
   gradient?: number[];
   frequencies?: number[];    // cm⁻¹
   irIntensities?: number[];  // km/mol
@@ -296,6 +298,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     let moldenText: string | undefined;
     let cisStates: CISExcitedState[] | undefined;
     let cisIsTriplet = false;
+    let cisCutsSet = false;
     let gradient: number[] | undefined;
     let frequencies: number[] | undefined;
     let irIntensities: number[] | undefined;
@@ -395,6 +398,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
             fullCasida ?? false,
           );
           cisStates = tddftResult.states;
+          cisCutsSet = tddftResult.cutsSet;
           const tag = fullCasida ? 'TDDFT-Casida' : 'TDDFT-TDA';
           post({ type: 'progress', message: `${tag}: ${cisStates.length} excited states computed` });
           post({ type: 'step', id: 'cis', status: 'done', detail: `${cisStates.length} states (${tag})` });
@@ -408,6 +412,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
             (msg) => post({ type: 'progress', message: msg }),
           );
           cisStates = cisResult.states;
+          cisCutsSet = cisResult.cutsSet;
           post({ type: 'progress', message: `CIS: ${cisStates.length} excited states computed` });
           post({ type: 'step', id: 'cis', status: 'done', detail: `${cisStates.length} states` });
         }
@@ -427,6 +432,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
             adc2Triplet,
           );
           cisStates = adc2Result.states;
+          cisCutsSet = adc2Result.cutsSet;
           cisIsTriplet = adc2Triplet;
           // Use ADC(2)'s MP2 energy if MP2 wasn't requested separately
           if (!mp2Energy) mp2Energy = adc2Result.mp2Energy;
@@ -438,6 +444,10 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           post({ type: 'progress', message: `ADC(2) skipped: ${msg}` });
           post({ type: 'step', id: 'adc2', status: 'done', detail: 'skipped (too large)' });
         }
+      }
+
+      if (cisStates && cisCutsSet) {
+        post({ type: 'progress', message: `Note: state ${cisStates.length} (the last one) has a degenerate partner that is not listed. Ask for more states to get the whole set.` });
       }
 
       if (runGradient) {
@@ -713,6 +723,10 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     } else if (hf instanceof ROHF) {
       numOccupiedBeta = mol.numBetaSpins;
     }
+    for (const [e, filled] of [[orbitalEnergies, mol.numAlphaSpins], [orbitalEnergiesBeta, mol.numBetaSpins]] as const) {
+      if (!e || filled === 0 || filled >= e.length || Math.abs(e[filled] - e[filled - 1]) > 1e-4) continue;
+      post({ type: 'progress', message: `Note: orbitals ${filled} (filled) and ${filled + 1} (empty) have the same energy, so which of them is filled is arbitrary. The dipole moment, the charges and the orbital pictures depend on that choice.` });
+    }
 
     post({ type: 'step', id: 'properties', status: 'done' });
 
@@ -763,6 +777,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       energyComponents,
       cisStates,
       excitedTriplet: cisIsTriplet,
+      cisCutsSet,
       gradient,
       frequencies,
       irIntensities,

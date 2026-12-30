@@ -27,12 +27,15 @@ import { jacobiEigen } from '../linalg/eigendecomposition';
 import { computeDipoleIntegrals } from './integralsDipole';
 import type { PrimitiveShell } from './types';
 import type { CISExcitedState } from './cis';
+import { averageDegenerateStrengths, cutsDegenerateSet } from './degenerateStates';
 
 const HA_TO_EV = 27.211386245988;
 
 export interface ADC2Result {
   states: CISExcitedState[];
   mp2Energy: number;
+  /** The last state has a degenerate partner that is not listed */
+  cutsSet: boolean;
 }
 
 // ── MO integrals ──────────────────────────────────────────────────────
@@ -352,17 +355,33 @@ export function computeADC2(
     return true;
   };
 
-  // Guesses: lowest diagonal singles, symmetrised to the requested spin.
+  // Guesses: lowest diagonal singles, symmetrised to the requested spin. A degenerate set at
+  // the cut is taken whole: sigma keeps the symmetry of a vector, so a state whose guess was
+  // left out would never be found (N2: the partner of the lowest triplet).
   const order = Array.from({ length: nS }, (_, p) => p).sort((p, q) => diag[p] - diag[q]);
   const nGuess = Math.min(nS / 2, Math.max(nRoots + 4, 2 * nRoots));
+  let last = -Infinity;
   for (const p of order) {
-    if (basis.length >= nGuess) break;
+    if (basis.length >= nGuess && diag[p] - last > 1e-4) break;
+    last = diag[p];
     const v = new Float64Array(dim); v[p] = 1;
     addVector(project(v));
   }
 
-  const maxSub = Math.max(40, 12 * nRoots);
-  let theta = new Float64Array(nRoots);
+  // Plus one vector without any symmetry, for states that no unit vector above belongs to
+  const mixed = new Float64Array(dim);
+  let seed = 1;
+  for (let p = 0; p < nS; p++) {
+    seed = (seed * 16807) % 2147483647;
+    mixed[p] = (seed / 2147483647 - 0.5) / Math.max(Math.abs(diag[p]), 0.1);
+  }
+  addVector(project(mixed));
+
+  // Follow a few more roots than asked for. They keep the wanted ones from being overtaken,
+  // and tell whether the last one has a degenerate partner.
+  const nTracked = Math.min(nS / 2, nRoots + 3);
+  const maxSub = Math.max(40, 12 * nTracked, basis.length + 4 * nTracked);
+  let theta = new Float64Array(nTracked);
   let ritz: Float64Array[] = [];
   onProgress?.(`ADC(2): Davidson on ${dim} configurations (${nS} singles + ${nD} doubles)...`);
   for (let iter = 0; iter < 200; iter++) {
@@ -372,11 +391,10 @@ export function computeADC2(
       const g = dot(basis[i], sig[j]); G.set(i, j, g); G.set(j, i, g);
     }
     const { eigenvalues, eigenvectors } = jacobiEigen(G);
-    theta = Float64Array.from(eigenvalues.slice(0, nRoots));
+    theta = Float64Array.from(eigenvalues.slice(0, nTracked));
     ritz = [];
     const residuals: Float64Array[] = [];
-    let maxRes = 0;
-    for (let r = 0; r < nRoots; r++) {
+    for (let r = 0; r < Math.min(nTracked, m); r++) {
       const x = new Float64Array(dim), ax = new Float64Array(dim);
       for (let i = 0; i < m; i++) {
         const c = eigenvectors.get(i, r);
@@ -387,8 +405,7 @@ export function computeADC2(
       const res = new Float64Array(dim);
       for (let p = 0; p < dim; p++) res[p] = ax[p] - theta[r] * x[p];
       const rn = Math.sqrt(dot(res, res));
-      maxRes = Math.max(maxRes, rn);
-      if (rn > 1e-6) {
+      if (rn > (r < nRoots ? 1e-6 : 1e-4)) {
         for (let p = 0; p < dim; p++) {
           const den = theta[r] - diag[p];
           res[p] /= Math.abs(den) > 1e-4 ? den : (den >= 0 ? 1e-4 : -1e-4);
@@ -396,7 +413,7 @@ export function computeADC2(
         residuals.push(res);
       }
     }
-    if (maxRes < 1e-6) break;
+    if (residuals.length === 0) break;
     if (basis.length + residuals.length > maxSub) {
       // restart from the current Ritz vectors
       basis.length = 0; sig.length = 0;
@@ -571,7 +588,7 @@ export function computeADC2(
   };
 
   const states: CISExcitedState[] = [];
-  for (let r = 0; r < ritz.length; r++) {
+  for (let r = 0; r < Math.min(nRoots, ritz.length); r++) {
     const x = ritz[r];
     let f = 0;
     if (!isTriplet) {
@@ -598,6 +615,8 @@ export function computeADC2(
     });
   }
 
+  averageDegenerateStrengths(states);
+
   onProgress?.(`ADC(2): ${states.length} states computed`);
-  return { states, mp2Energy };
+  return { states, mp2Energy, cutsSet: cutsDegenerateSet(states, ritz.length > nRoots ? theta[nRoots] : undefined) };
 }

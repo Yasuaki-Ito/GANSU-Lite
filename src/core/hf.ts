@@ -16,7 +16,7 @@ import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import { XCResponse } from './xcResponse';
 import { densityAsymmetry, type Asymmetry } from './symmetry';
 import {
-  columns, symmetricProduct, UNSTABLE_THRESHOLD, type ResponseBuilder, type StabilityResult,
+  columns, generator, symmetricProduct, UNSTABLE_THRESHOLD, type ResponseBuilder, type StabilityResult,
 } from './uhfStability';
 
 export type EriBackend = 'auto' | 'js' | 'wasm';
@@ -387,6 +387,8 @@ export abstract class HF {
   protected clearOrbitals(): void {}
   /** Exchange two orbitals (RHF, ROHF) */
   protected swapOrbitals(_i: number, _a: number): void {}
+  /** C·exp(K) (RHF, ROHF) */
+  protected rotateOrbitals(_K: Matrix): void {}
 
   /**
    * RHF and ROHF can converge with the wrong orbitals filled: often from the core or GWH guess
@@ -394,8 +396,10 @@ export abstract class HF {
    * solution is a saddle point. Then try the atomic densities, and the solutions that differ by
    * the two orbitals the unstable direction mixes, and keep the lowest one.
    *
-   * The unstable direction itself is not followed as in UHF: it also leads to solutions of
-   * broken symmetry, such as an N2+ with a dipole moment.
+   * The unstable direction itself is followed only if that fails: it also leads to solutions of
+   * broken symmetry, such as an N2+ with a dipole moment, which are not used. It is needed when
+   * an electron is missing from a degenerate set (CH4+): exchanging two equivalent orbitals
+   * gives the same state again, and the hole has to turn to a direction in between.
    */
   private async searchLower(energy: number, callbacks: SCFCallbacks | undefined, iterations: number): Promise<number> {
     if (this.initialDensityGuess || (this.methodName === 'UHF')) return energy;
@@ -464,10 +468,18 @@ export abstract class HF {
         .sort((x, y) => y.weight - x.weight).slice(0, 4);
       // Of the solution analysed: a better one found on the way has other orbitals
       const analysed = this.saveState();
+      const analysedEnergy = best;
       for (const { pair: [a, i] } of main) {
         await attempt(() => {
           analysed();
           this.swapOrbitals(i, a);
+          this.computeDensityMatrix();
+        }, false);
+      }
+      if (best === analysedEnergy) {
+        await attempt(() => {
+          analysed();
+          this.rotateOrbitals(generator(pairs!, vector, this.numMO, 0.5));
           this.computeDensityMatrix();
         }, false);
       }

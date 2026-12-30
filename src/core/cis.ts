@@ -9,6 +9,7 @@
 
 import type { ERIStored } from './eri';
 import { Matrix, type FloatArray } from '../linalg/matrix';
+import { averageDegenerateStrengths, cutsDegenerateSet } from './degenerateStates';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { computeDipoleIntegrals } from './integralsDipole';
 import type { PrimitiveShell } from './types';
@@ -23,6 +24,8 @@ export interface CISExcitedState {
 export interface CISResult {
   states: CISExcitedState[];
   isTriplet: boolean;
+  /** The last state has a degenerate partner that is not listed */
+  cutsSet: boolean;
 }
 
 const HA_TO_EV = 27.211386245988;
@@ -237,6 +240,8 @@ export function computeCIS(
     });
   }
 
+  averageDegenerateStrengths(states);
+
   onProgress?.(`CIS: ${actualStates} excited states computed`);
-  return { states, isTriplet };
+  return { states, isTriplet, cutsSet: cutsDegenerateSet(states, eigenvalues[actualStates]) };
 }

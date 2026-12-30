@@ -1762,7 +1762,7 @@ export function initApp(root: HTMLElement) {
     // Spectrum panel (CIS excited states)
     const spectrumDiv = root.querySelector<HTMLDivElement>('#spectrum-panel')!;
     if (result.cisStates && result.cisStates.length > 0) {
-      renderSpectrumChart(spectrumDiv, result.cisStates, result.excitedTriplet ?? false);
+      renderSpectrumChart(spectrumDiv, result.cisStates, result.excitedTriplet ?? false, result.cisCutsSet);
     } else {
       spectrumDiv.innerHTML = '';
     }

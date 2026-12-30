@@ -13,6 +13,7 @@ export function renderSpectrumChart(
   container: HTMLElement,
   states: CISExcitedState[],
   isTriplet: boolean,
+  cutsSet = false,
 ): void {
   if (!states || states.length === 0) {
     container.innerHTML = `<p style="color:var(--color-text-dim);font-size:0.85rem;">${t('spectrum.noData')}</p>`;
@@ -134,6 +135,7 @@ export function renderSpectrumChart(
     </tr>`;
   }
   table += '</table>';
+  if (cutsSet) table += `<p style="color:var(--color-text-dim);font-size:0.85rem;">${t('spectrum.cutsSet')}</p>`;
 
   container.innerHTML = `<h2>${t('spectrum.heading')}</h2>${svg}${table}`;
 }
