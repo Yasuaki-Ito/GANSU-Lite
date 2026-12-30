@@ -26,6 +26,8 @@ export interface SCFAccelInput {
 
 export interface SCFAccelOutput {
   fock?: FloatArray[];     // updated Fock matrix
+  /** The virtual orbitals of fock lie this much too high (Hartree) */
+  levelShift?: number;
 }
 
 export interface SCFAccelerator {

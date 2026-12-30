@@ -27,35 +27,34 @@ interface OptScenario {
   charge: number; mult: number; xyz: string; basisName: string;
 }
 
-const B = 1.8897259886;
-
+/** Coordinates in Å */
 function xyz(atoms: [string, number, number, number][]): string {
   return `${atoms.length}\ngeomopt\n${atoms.map(([el, x, y, z]) => `${el}  ${x.toFixed(6)}  ${y.toFixed(6)}  ${z.toFixed(6)}`).join('\n')}`;
 }
 
 const SCENARIOS: OptScenario[] = [
   { id: 'h2', labelKey: 'gopt.scenH2', descKey: 'gopt.descH2', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['H', 0, 0, 0], ['H', 0, 0, 2.0 * B]]) },
+    xyz: xyz([['H', 0, 0, 0], ['H', 0, 0, 2.0]]) },
   { id: 'hf', labelKey: 'gopt.scenHF', descKey: 'gopt.descHF', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['H', 0, 0, 0], ['F', 0, 0, 2.2 * B]]) },
+    xyz: xyz([['H', 0, 0, 0], ['F', 0, 0, 2.2]]) },
   { id: 'lih', labelKey: 'gopt.scenLiH', descKey: 'gopt.descLiH', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['Li', 0, 0, 0], ['H', 0, 0, 2.0 * B]]) },
+    xyz: xyz([['Li', 0, 0, 0], ['H', 0, 0, 2.0]]) },
   { id: 'h2o', labelKey: 'gopt.scenH2O', descKey: 'gopt.descH2O', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['O', 0, 0, 0], ['H', 1.1*B, 0, 0], ['H', 0, 1.1*B, 0]]) },
+    xyz: xyz([['O', 0, 0, 0], ['H', 1.1, 0, 0], ['H', 0, 1.1, 0]]) },
   { id: 'nh3', labelKey: 'gopt.scenNH3', descKey: 'gopt.descNH3', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: (() => { const R=1.05*B, th=95*Math.PI/180, z=R*Math.cos(th), r=R*Math.sin(th);
+    xyz: (() => { const R=1.05, th=95*Math.PI/180, z=R*Math.cos(th), r=R*Math.sin(th);
       return xyz([['N',0,0,0],['H',r,0,z],['H',-r*.5,r*Math.sqrt(3)/2,z],['H',-r*.5,-r*Math.sqrt(3)/2,z]]); })() },
   { id: 'beh2', labelKey: 'gopt.scenBeH2', descKey: 'gopt.descBeH2', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['Be', 0, 0, 0], ['H', 1.4*B, 0, 1.0*B], ['H', -1.4*B, 0, 1.0*B]]) },
+    xyz: xyz([['Be', 0, 0, 0], ['H', 1.4, 0, 1.0], ['H', -1.4, 0, 1.0]]) },
   { id: 'hcn', labelKey: 'gopt.scenHCN', descKey: 'gopt.descHCN', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: xyz([['H', 0, 0, 0], ['C', 0, 0, 1.2*B], ['N', 0, 0, 1.2*B+1.3*B]]) },
+    xyz: xyz([['H', 0, 0, 0], ['C', 0, 0, 1.2], ['N', 0, 0, 1.2+1.3]]) },
   { id: 'ch4', labelKey: 'gopt.scenCH4', descKey: 'gopt.descCH4', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: (() => { const r=1.15*B, a=100*Math.PI/180, s=Math.sin(a), c=Math.cos(a);
+    xyz: (() => { const r=1.15, a=100*Math.PI/180, s=Math.sin(a), c=Math.cos(a);
       return xyz([['C',0,0,0],['H',r*s,0,r*c],['H',-r*s*.5,r*s*Math.sqrt(3)/2,r*c],
         ['H',-r*s*.5,-r*s*Math.sqrt(3)/2,r*c],['H',0,0,-r]]); })() },
   { id: 'bh3', labelKey: 'gopt.scenBH3', descKey: 'gopt.descBH3', charge: 0, mult: 1, basisName: 'sto-3g',
-    xyz: (() => { const r=1.25*B;
-      return xyz([['B',0,0,0],['H',r,0,.5*B],['H',-r*.5,r*Math.sqrt(3)/2,.5*B],['H',-r*.5,-r*Math.sqrt(3)/2,.5*B]]); })() },
+    xyz: (() => { const r=1.25;
+      return xyz([['B',0,0,0],['H',r,0,.5],['H',-r*.5,r*Math.sqrt(3)/2,.5],['H',-r*.5,-r*Math.sqrt(3)/2,.5]]); })() },
 ];
 
 // ── Algorithm types ──────────────────────────────────────────────────

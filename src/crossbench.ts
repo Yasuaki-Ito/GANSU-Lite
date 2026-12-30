@@ -23,12 +23,12 @@ import { Matrix } from './linalg/matrix';
 import type { EriBackend } from './core/hf';
 import { gatherDeviceInfo, getInitialLoadMs, type DeviceInfo } from './core/deviceInfo';
 import { stressPanelHTML, wireStressPanel } from './ui/stressPanel';
+import { escapeHtml } from './ui/escapeHtml';
 
 // ── Constants ──
 const RUNS_TOTAL = 4;
 const RUNS_DISCARD = 1;
 const CONV_TOL = 1e-7;
-const ANG_TO_BOHR = 1.8897259886;
 
 // ── Fixed test geometries ──
 const H2O_XYZ = `3
@@ -114,9 +114,9 @@ async function workCO2_Hess(backend: EriBackend): Promise<void> {
   const atoms = parseXYZ(CO2_XYZ);
   const refCoords = new Float64Array(atoms.length * 3);
   for (let i = 0; i < atoms.length; i++) {
-    refCoords[3*i]   = atoms[i].coordinate.x * ANG_TO_BOHR;
-    refCoords[3*i+1] = atoms[i].coordinate.y * ANG_TO_BOHR;
-    refCoords[3*i+2] = atoms[i].coordinate.z * ANG_TO_BOHR;
+    refCoords[3*i]   = atoms[i].coordinate.x;
+    refCoords[3*i+1] = atoms[i].coordinate.y;
+    refCoords[3*i+2] = atoms[i].coordinate.z;
   }
   await computeHessianAuto(
     atoms.map(a => a.atomicNumber), refCoords, basis, 0, 5e-4,
@@ -489,8 +489,8 @@ function render(): void {
       <section class="cb-panel">
         <h2>Device & Backend</h2>
         <table class="cb-info">
-          <tr><th>User-Agent</th><td>${dev.ua}</td></tr>
-          <tr><th>Platform</th><td>${dev.platform}</td></tr>
+          <tr><th>User-Agent</th><td>${escapeHtml(dev.ua)}</td></tr>
+          <tr><th>Platform</th><td>${escapeHtml(String(dev.platform))}</td></tr>
           <tr><th>Device memory</th><td>${dev.deviceMemoryGB ? `${dev.deviceMemoryGB} GB` : 'unknown'}</td></tr>
           <tr><th>Cores (navigator)</th><td>${dev.hardwareConcurrency}</td></tr>
           <tr><th>Screen</th><td>${dev.screen}</td></tr>
@@ -670,7 +670,7 @@ function renderResults(out: BenchOutput): void {
   for (const w of out.workloads) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${w.label}${w.error ? ` <span class="cb-err">(${w.error})</span>` : ''}</td>
+      <td>${w.label}${w.error ? ` <span class="cb-err">(${escapeHtml(w.error)})</span>` : ''}</td>
       <td class="num">${isFinite(w.warmupMs) ? w.warmupMs.toFixed(0) : '—'}</td>
       <td class="num">${w.runs[0] != null ? w.runs[0].toFixed(0) : '—'}</td>
       <td class="num">${w.runs[1] != null ? w.runs[1].toFixed(0) : '—'}</td>

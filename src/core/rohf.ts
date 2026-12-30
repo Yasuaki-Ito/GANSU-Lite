@@ -197,12 +197,14 @@ export class ROHF extends HF {
           density: [copyToFloatArray(PtOrth.data)],
           error: [copyToFloatArray(error.data)],
           energy: this.energy,
-          overlap: this.overlapMatrix.data,
+          overlap: Matrix.identity(n).data, // the basis is orthonormal
           numBasis: n,
           iteration: this.scfIter++,
         });
         if (result.fock) {
           FeffOrth = new Matrix(n, n, result.fock[0]);
+          // F + b (1 − P) with the occupations 2, 1, 0: the same shifts as above
+          shift += result.levelShift ?? 0;
         }
       }
     }

@@ -7,6 +7,7 @@
  * the public repository carry the same fields.
  */
 
+import { escapeHtml } from './escapeHtml';
 import { t } from './i18n';
 
 interface CitationInfo {
@@ -78,10 +79,6 @@ async function copyText(text: string, fallbackTarget: HTMLElement): Promise<bool
     sel?.addRange(range);
     return false;
   }
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
 
 export function showCiteDialog(): void {

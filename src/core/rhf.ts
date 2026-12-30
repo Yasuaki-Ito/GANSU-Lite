@@ -124,7 +124,7 @@ export class RHF extends HF {
     const Fp = this.toOrthogonalBasis(this.fockMatrix);
     const { eigenvalues, eigenvectors } = jacobiEigen(Fp);
     this.coefficientMatrix = matmul(this.transformMatrix, eigenvectors);
-    this._orbitalEnergies = eigenvalues;
+    this._orbitalEnergies = this.withoutLevelShift(eigenvalues, this.fockMatrix, this.numAlphaSpins);
   }
 
   /** P = 2 * C_occ * C_occ^T */
@@ -347,6 +347,7 @@ export class RHF extends HF {
       });
       if (result.fock) {
         this.fockMatrix = new Matrix(n, n, result.fock[0]);
+        if (result.levelShift) this.levelShiftOf.set(this.fockMatrix, result.levelShift);
       }
     }
   }

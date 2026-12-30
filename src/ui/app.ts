@@ -22,6 +22,7 @@ import { renderHeader } from './nav';
 import type { DFTConfig } from '../core/builder';
 import type { FunctionalName } from '../core/xcFunctional';
 import type { GridLevel } from '../core/grid';
+import { escapeHtml } from './escapeHtml';
 
 /** The Worker did not load or crashed; runHere does the same job on the main thread. */
 class WorkerUnavailableError extends Error {
@@ -516,7 +517,7 @@ export function initApp(root: HTMLElement) {
     }
     const errors = validateXYZ(text);
     if (errors.length > 0) {
-      xyzError.innerHTML = errors.slice(0, 5).map(e => `\u26a0 ${e}`).join('<br>');
+      xyzError.innerHTML = errors.slice(0, 5).map(e => `\u26a0 ${escapeHtml(e)}`).join('<br>');
       xyzError.style.display = 'block';
     } else {
       xyzError.textContent = '';

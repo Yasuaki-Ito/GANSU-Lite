@@ -12,6 +12,7 @@
 import { gatherDeviceInfo, type DeviceInfo } from '../core/deviceInfo';
 import { STRESS_SERIES, type StressSeries } from '../core/stressGeometries';
 import type { StressRequest, StressResponse, MemoryProbeRequest, ProbeVerdict, ProbeStage } from '../core/stressWorker';
+import { escapeHtml } from './escapeHtml';
 
 const STORAGE_KEY = 'gansu-stress-v1';
 const PROBE_KEY = 'gansu-stress-probe-v1';
@@ -821,10 +822,6 @@ function renderRows(): void {
     `;
     body.appendChild(tr);
   }
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
 
 function currentThreshold(): number {

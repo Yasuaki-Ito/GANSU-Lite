@@ -1,7 +1,7 @@
 /** Abstract HF/KS base class with SCF loop — port of GANSU hf.cu */
 
 import type { Atom, PrimitiveShell, ShellTypeInfo, BasisRange } from './types';
-import { Matrix } from '../linalg/matrix';
+import { Matrix, type FloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, matmulAtB } from '../linalg/matmul';
 import { computeOneElectronIntegrals } from './integrals1e';
@@ -199,6 +199,15 @@ export abstract class HF {
    * whose integrals all vanish and that therefore contribute nothing.
    */
   static readonly NULL_ORBITAL_ENERGY = 1e4;
+
+  /** Fock matrices that a level shift has changed, and by how much */
+  protected readonly levelShiftOf = new WeakMap<Matrix, number>();
+
+  /** Take a level shift of F back out of the energies of its orbitals: nocc are occupied. */
+  protected withoutLevelShift(energies: FloatArray, F: Matrix, nocc: number): FloatArray {
+    const shift = this.levelShiftOf.get(F);
+    return shift ? energies.map((e, i) => (i >= nocc && i < this.numMO ? e - shift : e)) : energies;
+  }
 
   /** Real molecular orbitals: the first numMO columns of C (and entries of ε). */
   get numMO(): number { return this.numBasis - this.nullDirections.length; }

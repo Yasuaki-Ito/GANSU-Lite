@@ -45,7 +45,7 @@ export class AccelLevelShift implements SCFAccelerator {
       }
       fockOut.push(shifted);
     }
-    return { fock: fockOut };
+    return { fock: fockOut, levelShift: b };
   }
 
   reset() { /* stateless */ }

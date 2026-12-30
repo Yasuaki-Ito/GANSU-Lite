@@ -13,6 +13,7 @@ import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
+import { escapeHtml } from './ui/escapeHtml';
 
 // ── Molecule definitions ─────────────────────────────────────────────
 
@@ -284,7 +285,7 @@ function renderTable(): void {
       html += `<tr style="color:var(--color-error)">
         <td>${r.basis}</td>
         <td></td>
-        <td colspan="2" style="font-size:0.7rem">${r.error}</td>
+        <td colspan="2" style="font-size:0.7rem">${escapeHtml(r.error)}</td>
       </tr>`;
     } else {
       html += `<tr${isBest ? ' style="font-weight:600"' : ''}>

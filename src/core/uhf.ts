@@ -107,13 +107,13 @@ export class UHF extends HF {
     const FpA = this.toOrthogonalBasis(this.fockAlpha);
     const eigA = jacobiEigen(FpA);
     this.coeffAlpha = matmul(this.transformMatrix, eigA.eigenvectors);
-    this._orbitalEnergiesAlpha = eigA.eigenvalues;
+    this._orbitalEnergiesAlpha = this.withoutLevelShift(eigA.eigenvalues, this.fockAlpha, this.numAlphaSpins);
 
     // Beta
     const FpB = this.toOrthogonalBasis(this.fockBeta);
     const eigB = jacobiEigen(FpB);
     this.coeffBeta = matmul(this.transformMatrix, eigB.eigenvectors);
-    this._orbitalEnergiesBeta = eigB.eigenvalues;
+    this._orbitalEnergiesBeta = this.withoutLevelShift(eigB.eigenvalues, this.fockBeta, this.numBetaSpins);
   }
 
   /** P_alpha = C_alpha_occ * C_alpha_occ^T (no factor of 2)
@@ -363,6 +363,10 @@ export class UHF extends HF {
       if (result.fock) {
         this.fockAlpha = new Matrix(n, n, result.fock[0]);
         this.fockBeta = new Matrix(n, n, result.fock[1]);
+        if (result.levelShift) {
+          this.levelShiftOf.set(this.fockAlpha, result.levelShift);
+          this.levelShiftOf.set(this.fockBeta, result.levelShift);
+        }
       }
     }
   }

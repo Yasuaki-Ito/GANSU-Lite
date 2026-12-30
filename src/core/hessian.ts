@@ -519,8 +519,8 @@ export function computeThermodynamics(
   const { eigenvalues: Iprinc } = jacobiEigen(new Float64Array(I), 3);
   const Ia = Math.max(Iprinc[0], 1e-50), Ib = Math.max(Iprinc[1], 1e-50), Ic = Math.max(Iprinc[2], 1e-50);
 
-  // Detect linearity: one principal moment ≈ 0
-  const isLinear = nAtom >= 2 && (Ia < 1e-46 || Ib < 1e-46 || Ic < 1e-46);
+  // Linear if one principal moment vanishes next to the others
+  const isLinear = nAtom >= 2 && Math.min(...Iprinc) < 1e-5 * Math.max(...Iprinc);
   const sigma = 1; // rotational symmetry number (simplified; 1 for asymmetric)
 
   let S_rot = 0, E_rot = 0, Cv_rot = 0;
@@ -577,7 +577,7 @@ export function computeThermodynamics(
   const ZPE_hartree = zpe_J / NA / HARTREE_TO_J;
   const thermalCorr = (E_trans + E_rot + E_vib) / NA / HARTREE_TO_J + ZPE_hartree;
   const enthalpyCorr = thermalCorr + RT / NA / HARTREE_TO_J; // + kT per molecule
-  const TS = T * S_tot / CAL_PER_J / 1000 / NA / HARTREE_TO_J; // T×S in Hartree
+  const TS = T * S_tot / CAL_PER_J / NA / HARTREE_TO_J; // T×S in Hartree
   const gibbsCorr = enthalpyCorr - TS;
 
   return {
