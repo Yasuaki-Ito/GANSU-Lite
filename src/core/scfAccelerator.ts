@@ -18,6 +18,12 @@ export interface SCFAccelInput {
   fock: FloatArray[];      // per-channel (RHF=[1], UHF=[alpha,beta])
   density: FloatArray[];   // per-channel
   error: FloatArray[];     // FPS-SPF commutator per-channel
+  /** Fock and density matrices of each spin, where fock and density are something else (ROHF) */
+  spinFock?: FloatArray[];
+  spinDensity?: FloatArray[];
+  /** Spins that each of them stands for (2 in RHF; default 1) */
+  spinWeight?: number;
+  /** Electronic energy of the density */
   energy: number;
   overlap: FloatArray;
   numBasis: number;

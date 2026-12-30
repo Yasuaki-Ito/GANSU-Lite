@@ -196,6 +196,8 @@ export class ROHF extends HF {
           fock: [copyToFloatArray(FeffOrth.data)],
           density: [copyToFloatArray(PtOrth.data)],
           error: [copyToFloatArray(error.data)],
+          spinFock: [this.fockAlpha.data, this.fockBeta.data],
+          spinDensity: [this.densAlpha.data, this.densBeta.data],
           energy: this.energy,
           overlap: Matrix.identity(n).data, // the basis is orthonormal
           numBasis: n,

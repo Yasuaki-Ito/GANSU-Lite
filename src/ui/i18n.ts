@@ -172,7 +172,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'tip.diis': 'Direct Inversion of Iterative Subspace — standard, fast convergence',
     'tip.damp': 'Simple damping — mix old and new Fock matrices',
     'tip.lshift': 'Level shifting — stabilize by raising virtual orbital energies',
-    'tip.ediis': 'Energy-DIIS — minimizes energy, good for difficult cases',
+    'tip.ediis': 'Energy-DIIS early (minimizes energy, good for difficult cases), switches to DIIS near convergence',
     'tip.adiis': 'ADIIS early, switches to DIIS near convergence',
 
     // SCF param labels
@@ -844,7 +844,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'tip.diis': '反復部分空間の直接逆転 — 標準的で高速収束',
     'tip.damp': '単純ダンピング — 新旧Fock行列を混合',
     'tip.lshift': 'レベルシフト — 仮想軌道エネルギーを上げて安定化',
-    'tip.ediis': 'エネルギーDIIS — エネルギー最小化、困難な場合に有効',
+    'tip.ediis': '初期はエネルギーDIIS（エネルギー最小化、困難な場合に有効）、収束付近でDIISに切替',
     'tip.adiis': '初期はADIIS、収束付近でDIISに切替',
 
     // SCF param labels

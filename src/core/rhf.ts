@@ -340,6 +340,7 @@ export class RHF extends HF {
         fock: [copyToFloatArray(this.fockMatrix.data)],
         density: [copyToFloatArray(halfDens.data)],
         error: [copyToFloatArray(error.data)],
+        spinWeight: 2,
         energy: this.energy,
         overlap: this.overlapMatrix.data,
         numBasis: n,
