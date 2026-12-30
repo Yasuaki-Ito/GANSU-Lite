@@ -70,6 +70,10 @@ medium grid, 0.05 mH with the fine one); avoid the coarse grid for its forces an
 The PBE correlation is built on VWN5 as its local part, where the original PBE uses PW92;
 this is the likely source of the PBE-family offset.
 
+TDDFT excitation energies (TDA and full Casida, singlet and triplet; lowest five states of H2O and
+H2CO/6-31G, medium grid) agree with PySCF to 0.001 eV for SVWN, BLYP, B3LYP and CAM-B3LYP, 0.007 eV for
+PBE, PBE0 and ωB97X-D, and 0.03 eV for TPSS.
+
 The PySCF reference set is closed-shell only. Spin-polarised correlation is checked
 separately against an independent implementation of the PBE (1996) and VWN5 formulas,
 and the TypeScript and WebAssembly kernels are checked against each other on

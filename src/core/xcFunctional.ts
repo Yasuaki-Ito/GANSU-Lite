@@ -38,6 +38,8 @@ export interface XCFunctional {
   exactExchangeFraction: number; // = α (HF fraction at r=0)
   rangeSeparation?: RangeSeparation; // present for RSH functionals
   evaluate(inp: XCInput): XCOutput;
+  /** Only exc, for functionals whose evaluate() is much more expensive. */
+  energyPerParticle?(inp: XCInput): number;
 }
 
 // ── LDA: Slater exchange ──
@@ -574,6 +576,11 @@ function makeTPSS(): XCFunctional {
     name: 'TPSS',
     type: 'meta-GGA',
     exactExchangeFraction: 0,
+    energyPerParticle({ rhoA, rhoB, gammaAA = 0, gammaBB = 0, gammaAB = 0, tauA = 0, tauB = 0 }: XCInput): number {
+      if (rhoA + rhoB < 1e-20) return 0;
+      return (tpssExchange(rhoA, rhoB, gammaAA, gammaBB, tauA, tauB).excTimesRho
+        + tpssCorrelationEnergyDensity(rhoA, rhoB, gammaAA, gammaBB, gammaAB, tauA, tauB)) / (rhoA + rhoB);
+    },
     evaluate(inp: XCInput): XCOutput {
       const rho = inp.rhoA + inp.rhoB;
       if (rho < 1e-20) {

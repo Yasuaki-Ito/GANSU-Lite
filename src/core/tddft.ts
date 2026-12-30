@@ -7,10 +7,10 @@
  *
  *   A_{ia,jb} = δ_{ij}δ_{ab}(ε_a - ε_i)
  *             + 2(ia|jb) - α(ij|ab) - β(ij|ab)_LR + 2(ia|f^S_xc|jb)   [singlet]
- *             - α(ij|ab) - β(ij|ab)_LR + 1(ia|f^T_xc|jb)              [triplet]
+ *             - α(ij|ab) - β(ij|ab)_LR + 2(ia|f^T_xc|jb)              [triplet]
  *
  *   B_{ia,jb} = 2(ia|bj) - α(ib|aj) - β(ib|aj)_LR + 2(ia|f^S_xc|jb)   [singlet]
- *             - α(ib|aj) - β(ib|aj)_LR + 1(ia|f^T_xc|jb)              [triplet]
+ *             - α(ib|aj) - β(ib|aj)_LR + 2(ia|f^T_xc|jb)              [triplet]
  *
  * The full Casida problem reduces to the Hermitian form (when A-B > 0):
  *   (A-B)^{1/2} (A+B) (A-B)^{1/2} · Q = ω² · Q
@@ -20,20 +20,20 @@
  * RSH long-range exchange uses a separate LR ERI store passed in.
  *
  * Implementation notes:
- *   - LDA-like (ALDA) kernel: numerical 2nd derivative of ε_xc·ρ w.r.t. spin densities.
- *   - GGA/meta-GGA gradient/τ kernel pieces are omitted; ALDA captures the dominant part.
+ *   - f^S and f^T are the second derivatives of the XC energy with respect to the total and
+ *     the spin density, with the gradient (GGA) and τ (meta-GGA) response (see xcKernel.ts).
  *   - When A-B has negative eigenvalues (triplet instability), Casida gives imaginary ω;
  *     we report |ω| with a sign flag in the message.
  */
 
 import type { ERIStored } from './eri';
 import type { PrimitiveShell } from './types';
-import type { XCFunctional, XCInput } from './xcFunctional';
+import type { XCFunctional } from './xcFunctional';
 import type { GridPoint } from './grid';
 import { Matrix, type FloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { computeDipoleIntegrals } from './integralsDipole';
-import { buildShellNormCache, evaluateBasisFunctionsScreened } from './xcIntegration';
+import { computeXCKernelMatrix } from './xcKernel';
 import { transformERItoMO } from './cphf';
 import { transformERItoMOWasm, isTransformERItoMOWasmAvailable } from './eriWasm';
 import type { CISExcitedState } from './cis';
@@ -44,43 +44,6 @@ export interface TDDFTResult {
   states: CISExcitedState[];
   isTriplet: boolean;
   method?: 'TDA' | 'Casida';
-}
-
-/** Compute LDA-like XC kernel on a grid point.
- *  Returns the singlet kernel: K^S = ∂²(ε·ρ)/∂ρ² evaluated at total density,
- *  and the triplet kernel: K^T = (1/ρ_α) ∂(ε_x · ρ)/∂ρ_α — spin-flip part.
- *  Both via central FD on the functional. */
-function xcKernelAtPoint(
-  fn: XCFunctional, rho: number, isTriplet: boolean,
-): number {
-  if (rho < 1e-12) return 0;
-  // Closed-shell partition: ρ_α = ρ_β = ρ/2
-  const rhoSpin = rho / 2;
-  const eps = Math.max(rho * 1e-5, 1e-9);
-
-  if (!isTriplet) {
-    // Singlet: f^S = (1/2) (f_αα + f_αβ + f_βα + f_ββ) ≈ d²(ε·ρ)/dρ² at uniform spin
-    // Use total density variation: ρ → ρ ± h, ρ_α=ρ_β=ρ/2 always
-    const inp = (rho_total: number): XCInput => ({ rhoA: rho_total / 2, rhoB: rho_total / 2 });
-    const f = (r: number): number => fn.evaluate(inp(r)).exc * r;
-    const f0 = f(rho);
-    const fp = f(rho + eps);
-    const fm = f(Math.max(rho - eps, 1e-15));
-    return (fp - 2 * f0 + fm) / (eps * eps);
-  } else {
-    // Triplet kernel: f^T = ∂²(ε·ρ)/∂s², s = ρ_α - ρ_β at fixed ρ
-    // For closed-shell reference at ρ_α=ρ_β=ρ/2, vary s while keeping ρ fixed
-    const f = (s: number): number => {
-      const rhoA = rhoSpin + 0.5 * s;
-      const rhoB = rhoSpin - 0.5 * s;
-      if (rhoA < 0 || rhoB < 0) return 0;
-      return fn.evaluate({ rhoA, rhoB }).exc * (rhoA + rhoB);
-    };
-    const f0 = f(0);
-    const fp = f(eps);
-    const fm = f(-eps);
-    return (fp - 2 * f0 + fm) / (eps * eps);
-  }
 }
 
 /** Compute TDDFT excited states (TDA or Full Casida).
@@ -117,55 +80,11 @@ export function computeTDDFT(
 
   onProgress?.(`${tag} ${isTriplet ? 'triplet' : 'singlet'}: building A (${dim}×${dim})...`);
 
-  // Pre-compute MO orbital values on the grid (only occupied + virtual we care about)
-  let phiMOgrid: Float64Array | null = null;
-  let kxcGrid: Float64Array | null = null;
-
+  // XC kernel, the same in A and B
+  let kxc: Float64Array | null = null;
   if (xcFunctional && grid) {
-    onProgress?.('TDDFT-TDA: evaluating MOs and XC kernel on grid...');
-    phiMOgrid = new Float64Array(grid.length * nbasis); // φ_p^MO at each grid point
-    kxcGrid = new Float64Array(grid.length);
-    const shellNorms = buildShellNormCache(shells);
-    for (let g = 0; g < grid.length; g++) {
-      const gp = grid[g];
-      const { phi, sigIdx, nsig } = evaluateBasisFunctionsScreened(
-        shells, shellNorms, normFactors, nbasis, gp.x, gp.y, gp.z, false,
-      );
-      // Density at this grid point (closed-shell)
-      let rho = 0;
-      for (let ii = 0; ii < nsig; ii++) {
-        const mu = sigIdx[ii];
-        const phiMu = phi[mu];
-        const muOff = mu * nbasis;
-        // Only occupied orbitals contribute to ρ (closed-shell: ρ = 2 Σ_i |φ_i^MO|²)
-        for (let i = 0; i < nocc; i++) {
-          let phi_i_mo = 0;
-          for (let jj = 0; jj < nsig; jj++) {
-            const nu = sigIdx[jj];
-            phi_i_mo += C.get(nu, i) * phi[nu];
-          }
-          // Only need to compute once per grid point per orbital — restructure
-          break;
-        }
-        // We compute MO values per orbital outside this inner loop instead
-      }
-      // Cleaner approach: compute MO values per orbital
-      for (let p = 0; p < nbasis; p++) {
-        let mo = 0;
-        for (let ii = 0; ii < nsig; ii++) {
-          const mu = sigIdx[ii];
-          mo += C.get(mu, p) * phi[mu];
-        }
-        phiMOgrid[g * nbasis + p] = mo;
-      }
-      // Density from occupied MOs
-      rho = 0;
-      for (let i = 0; i < nocc; i++) {
-        const mo = phiMOgrid[g * nbasis + i];
-        rho += 2 * mo * mo;
-      }
-      kxcGrid[g] = rho > 1e-12 ? xcKernelAtPoint(xcFunctional, rho, isTriplet) : 0;
-    }
+    onProgress?.(`${tag}: XC kernel on grid...`);
+    kxc = computeXCKernelMatrix(xcFunctional, grid, shells, normFactors, C, nocc, nbasis, isTriplet);
   }
 
   // ── Pre-compute MO ERIs (full and long-range) using WASM where available ──
@@ -228,18 +147,8 @@ export function computeTDDFT(
               val -= rsBeta * (isB ? moGet(i, bMO, aMO, j, moERILR) : moGet(i, j, aMO, bMO, moERILR));
             }
 
-            // XC kernel (ALDA): same for A and B (kernel is symmetric in (i,a)↔(j,b))
-            if (xcFunctional && grid && phiMOgrid && kxcGrid) {
-              let kernel = 0;
-              for (let g = 0; g < grid.length; g++) {
-                const phi_i = phiMOgrid[g * nbasis + i];
-                const phi_a = phiMOgrid[g * nbasis + aMO];
-                const phi_j = phiMOgrid[g * nbasis + j];
-                const phi_b = phiMOgrid[g * nbasis + bMO];
-                kernel += grid[g].weight * phi_i * phi_a * kxcGrid[g] * phi_j * phi_b;
-              }
-              val += (isTriplet ? 1.0 : 2.0) * kernel;
-            }
+            // XC kernel: same for A and B (real orbitals)
+            if (kxc) val += 2 * kxc[ia * dim + jb];
 
             M.set(ia, jb, val);
           }
