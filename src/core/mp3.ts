@@ -13,8 +13,8 @@
 import type { ERIStored } from './eri';
 import { Matrix, type FloatArray } from '../linalg/matrix';
 import { fullMOTransform } from './ccsd';
-import { jacobiEigen } from '../linalg/eigendecomposition';
-import { matmul, matmulAtB } from '../linalg/matmul';
+import { computeUMP2Energy } from './mp2';
+import { semicanonicalize, singlesMP2Energy, singlesMP3Energy } from './semicanonical';
 
 // ---------------------------------------------------------------------------
 // RHF-MP3 — spatial orbital (chemist notation) formulas
@@ -437,6 +437,9 @@ export function computeUMP3Energy(
             }
         }
 
+  // The third-order ph term carries a minus sign relative to the sums above
+  Eph = -Eph;
+
   const Emp3 = Epp + Ehh + Eph;
   onProgress?.(`UMP3: pp=${Epp.toFixed(10)}, hh=${Ehh.toFixed(10)}, ph=${Eph.toFixed(10)}`);
   onProgress?.(`UMP3 correction energy: ${Emp3.toFixed(10)} Hartree`);
@@ -448,76 +451,20 @@ export function computeUMP3Energy(
 // ROHF-MP3 (semicanonical orbitals)
 // ---------------------------------------------------------------------------
 
-/** Compute MP3 correlation energy from converged ROHF results.
- *  Builds semicanonical orbitals (same pattern as ROCCSD/ROMP2),
- *  then delegates to UMP3. */
+/** MP2 energy and third-order correction from converged ROHF results (ROHF-MBPT(3)): UMP3
+ *  over the semicanonical orbitals plus the single excitations. */
 export function computeROMP3Energy(
   C: Matrix, Fa: Matrix, Fb: Matrix,
   eri: ERIStored,
   noccA: number, noccB: number, nbasis: number,
   onProgress?: (msg: string) => void,
 ): { mp2: number; mp3: number } {
-  const N = nbasis;
-
   onProgress?.('ROMP3: Building semicanonical orbitals...');
-
-  // Transform Fα, Fβ to ROHF MO basis
-  const FaMO = matmul(matmulAtB(C, Fa), C);
-  const FbMO = matmul(matmulAtB(C, Fb), C);
-
-  // --- Semicanonical α ---
-  const occA = new Matrix(noccA, noccA);
-  for (let i = 0; i < noccA; i++)
-    for (let j = 0; j < noccA; j++)
-      occA.set(i, j, FaMO.get(i, j));
-  const eigOccA = jacobiEigen(occA);
-
-  const nvirA = N - noccA;
-  const virA = new Matrix(nvirA, nvirA);
-  for (let i = 0; i < nvirA; i++)
-    for (let j = 0; j < nvirA; j++)
-      virA.set(i, j, FaMO.get(noccA + i, noccA + j));
-  const eigVirA = jacobiEigen(virA);
-
-  const Ua = new Matrix(N, N);
-  for (let i = 0; i < noccA; i++)
-    for (let j = 0; j < noccA; j++)
-      Ua.set(i, j, eigOccA.eigenvectors.get(i, j));
-  for (let i = 0; i < nvirA; i++)
-    for (let j = 0; j < nvirA; j++)
-      Ua.set(noccA + i, noccA + j, eigVirA.eigenvectors.get(i, j));
-
-  const CaSc = matmul(C, Ua);
-  const epsilonA = new Float64Array(N);
-  for (let i = 0; i < noccA; i++) epsilonA[i] = eigOccA.eigenvalues[i];
-  for (let i = 0; i < nvirA; i++) epsilonA[noccA + i] = eigVirA.eigenvalues[i];
-
-  // --- Semicanonical β ---
-  const occB = new Matrix(noccB, noccB);
-  for (let i = 0; i < noccB; i++)
-    for (let j = 0; j < noccB; j++)
-      occB.set(i, j, FbMO.get(i, j));
-  const eigOccB = jacobiEigen(occB);
-
-  const nvirB = N - noccB;
-  const virB = new Matrix(nvirB, nvirB);
-  for (let i = 0; i < nvirB; i++)
-    for (let j = 0; j < nvirB; j++)
-      virB.set(i, j, FbMO.get(noccB + i, noccB + j));
-  const eigVirB = jacobiEigen(virB);
-
-  const Ub = new Matrix(N, N);
-  for (let i = 0; i < noccB; i++)
-    for (let j = 0; j < noccB; j++)
-      Ub.set(i, j, eigOccB.eigenvectors.get(i, j));
-  for (let i = 0; i < nvirB; i++)
-    for (let j = 0; j < nvirB; j++)
-      Ub.set(noccB + i, noccB + j, eigVirB.eigenvectors.get(i, j));
-
-  const CbSc = matmul(C, Ub);
-  const epsilonB = new Float64Array(N);
-  for (let i = 0; i < noccB; i++) epsilonB[i] = eigOccB.eigenvalues[i];
-  for (let i = 0; i < nvirB; i++) epsilonB[noccB + i] = eigVirB.eigenvalues[i];
-
-  return computeUMP3Energy(CaSc, CbSc, epsilonA, epsilonB, eri, noccA, noccB, nbasis, onProgress);
+  const a = semicanonicalize(C, Fa, noccA), b = semicanonicalize(C, Fb, noccB);
+  const doubles = computeUMP3Energy(a.C, b.C, a.epsilon, b.epsilon, eri, noccA, noccB, nbasis, onProgress);
+  return {
+    mp2: doubles.mp2 + singlesMP2Energy([a, b]),
+    mp3: doubles.mp3 + singlesMP3Energy([a, b], eri,
+      (Ca, Cb) => computeUMP2Energy(Ca, Cb, a.epsilon, b.epsilon, eri, noccA, noccB, nbasis)),
+  };
 }

@@ -19,9 +19,8 @@ import { computeUMP3Energy } from './core/mp3';
 import { computeUCCSDEnergy } from './core/ccsd';
 import { computeROMP2Energy } from './core/mp2';
 import { computeROMP3Energy } from './core/mp3';
-import { computeROCCSDEnergy } from './core/ccsd';
 import { computeMullikenCharges, computeDipoleMoment } from './core/properties';
-import { initWasm, isWasmAvailable, isRIWasmAvailable, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from './core/eriWasm';
+import { initWasm, isWasmAvailable, isRIWasmAvailable, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm } from './core/eriWasm';
 import type { EriBackend } from './core/hf';
 import type { HFMethod } from './core/builder';
 import { RIData, defaultAuxBasis } from './core/ri';
@@ -624,26 +623,6 @@ async function runOpenShellCrossCheck(
     } else {
       results.push({ name: 'ROMP3 WASM', pass: false, computed: 0, reference: 0, diff: Infinity, tol });
       log(`  ROMP3 WASM: not available`);
-    }
-
-    // CCSD
-    if (!caseDef.skipCCSD) {
-      const ccsdJS = computeROCCSDEnergy(
-        hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-        hf.eriStore, mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis,
-        (msg) => log(`  ${msg}`),
-      );
-      const ccsdWASM = computeROCCSDEnergyWasm(
-        hf.eriStore.data, hf.coefficients, hf.fockAlphaMatrix, hf.fockBetaMatrix,
-        mol.numAlphaSpins, mol.numBetaSpins, mol.numBasis,
-      );
-      if (ccsdWASM !== null) {
-        results.push(check('ROCCSD WASM vs JS', ccsdWASM, ccsdJS, tol));
-        log(`  ROCCSD: JS=${ccsdJS.toFixed(10)}, WASM=${ccsdWASM.toFixed(10)}, diff=${Math.abs(ccsdWASM - ccsdJS).toExponential(2)}`);
-      } else {
-        results.push({ name: 'ROCCSD WASM', pass: false, computed: 0, reference: ccsdJS, diff: Infinity, tol });
-        log(`  ROCCSD WASM: not available`);
-      }
     }
   }
 

@@ -10,8 +10,7 @@
 import type { ERIStored } from './eri';
 import { Matrix, type FloatArray } from '../linalg/matrix';
 import { DIIS } from './diis';
-import { jacobiEigen } from '../linalg/eigendecomposition';
-import { matmul, matmulAtB } from '../linalg/matmul';
+import { semicanonicalize } from './semicanonical';
 
 // ---------------------------------------------------------------------------
 // Full 4-index AO → MO integral transform
@@ -852,6 +851,7 @@ export function computeCCSDEnergy(
  *  Uses blocked spin-orbital ordering:
  *    [0, noccA) = occupied α,  [noccA, noccA+noccB) = occupied β,
  *    [nocc_s, nocc_s+nvirA) = virtual α,  [nocc_s+nvirA, nso) = virtual β
+ *  Fov: F_ia per spin where it does not vanish (ROHF orbitals)
  */
 export function computeUCCSDEnergy(
   Ca: Matrix, Cb: Matrix,
@@ -859,7 +859,7 @@ export function computeUCCSDEnergy(
   eri: ERIStored,
   noccA: number, noccB: number, nbasis: number,
   onProgress?: (msg: string) => void,
-
+  Fov?: [Matrix, Matrix],
 ): number {
   const N = nbasis;
   const nvirA = N - noccA, nvirB = N - noccB;
@@ -916,6 +916,15 @@ export function computeUCCSDEnergy(
   for (let a = 0; a < nvirA; a++) fock[(nocc_s + a) * nso + (nocc_s + a)] = epsilonA[noccA + a];
   for (let a = 0; a < nvirB; a++) fock[(nocc_s + nvirA + a) * nso + (nocc_s + nvirA + a)] = epsilonB[noccB + a];
 
+  Fov?.forEach((F, s) => {
+    const occ = s === 0 ? 0 : noccA, vir = s === 0 ? nocc_s : nocc_s + nvirA;
+    for (let i = 0; i < F.rows; i++) {
+      for (let a = 0; a < F.cols; a++) {
+        fock[(occ + i) * nso + vir + a] = fock[(vir + a) * nso + occ + i] = F.get(i, a);
+      }
+    }
+  });
+
   return ccsdLoop(getInt, fock, nocc_s, nvir_s, nso, onProgress);
 }
 
@@ -923,10 +932,8 @@ export function computeUCCSDEnergy(
 // ROHF-CCSD entry point (semicanonical orbitals)
 // ---------------------------------------------------------------------------
 
-/** Compute CCSD correlation energy from converged ROHF results.
- *  Builds semicanonical orbitals by diagonalizing Fα and Fβ within
- *  occ-occ and vir-vir blocks of the ROHF MO basis, then delegates
- *  to the UCCSD solver. */
+/** CCSD correlation energy from converged ROHF results: UCCSD over the semicanonical
+ *  orbitals, with F_ia. */
 export function computeROCCSDEnergy(
   C: Matrix, Fa: Matrix, Fb: Matrix,
   eri: ERIStored,
@@ -934,70 +941,7 @@ export function computeROCCSDEnergy(
   onProgress?: (msg: string) => void,
 
 ): number {
-  const N = nbasis;
-
   onProgress?.('ROCCSD: Building semicanonical orbitals...');
-
-  // Transform Fα, Fβ to ROHF MO basis
-  const FaMO = matmul(matmulAtB(C, Fa), C);
-  const FbMO = matmul(matmulAtB(C, Fb), C);
-
-  // --- Semicanonical α ---
-  const occA = new Matrix(noccA, noccA);
-  for (let i = 0; i < noccA; i++)
-    for (let j = 0; j < noccA; j++)
-      occA.set(i, j, FaMO.get(i, j));
-  const eigOccA = jacobiEigen(occA);
-
-  const nvirA = N - noccA;
-  const virA = new Matrix(nvirA, nvirA);
-  for (let i = 0; i < nvirA; i++)
-    for (let j = 0; j < nvirA; j++)
-      virA.set(i, j, FaMO.get(noccA + i, noccA + j));
-  const eigVirA = jacobiEigen(virA);
-
-  // Block-diagonal Uα
-  const Ua = new Matrix(N, N);
-  for (let i = 0; i < noccA; i++)
-    for (let j = 0; j < noccA; j++)
-      Ua.set(i, j, eigOccA.eigenvectors.get(i, j));
-  for (let i = 0; i < nvirA; i++)
-    for (let j = 0; j < nvirA; j++)
-      Ua.set(noccA + i, noccA + j, eigVirA.eigenvectors.get(i, j));
-
-  const CaSc = matmul(C, Ua);
-  const epsilonA = new Float64Array(N);
-  for (let i = 0; i < noccA; i++) epsilonA[i] = eigOccA.eigenvalues[i];
-  for (let i = 0; i < nvirA; i++) epsilonA[noccA + i] = eigVirA.eigenvalues[i];
-
-  // --- Semicanonical β ---
-  const occB = new Matrix(noccB, noccB);
-  for (let i = 0; i < noccB; i++)
-    for (let j = 0; j < noccB; j++)
-      occB.set(i, j, FbMO.get(i, j));
-  const eigOccB = jacobiEigen(occB);
-
-  const nvirB = N - noccB;
-  const virB = new Matrix(nvirB, nvirB);
-  for (let i = 0; i < nvirB; i++)
-    for (let j = 0; j < nvirB; j++)
-      virB.set(i, j, FbMO.get(noccB + i, noccB + j));
-  const eigVirB = jacobiEigen(virB);
-
-  // Block-diagonal Uβ
-  const Ub = new Matrix(N, N);
-  for (let i = 0; i < noccB; i++)
-    for (let j = 0; j < noccB; j++)
-      Ub.set(i, j, eigOccB.eigenvectors.get(i, j));
-  for (let i = 0; i < nvirB; i++)
-    for (let j = 0; j < nvirB; j++)
-      Ub.set(noccB + i, noccB + j, eigVirB.eigenvectors.get(i, j));
-
-  const CbSc = matmul(C, Ub);
-  const epsilonB = new Float64Array(N);
-  for (let i = 0; i < noccB; i++) epsilonB[i] = eigOccB.eigenvalues[i];
-  for (let i = 0; i < nvirB; i++) epsilonB[noccB + i] = eigVirB.eigenvalues[i];
-
-  // Delegate to UCCSD with semicanonical orbitals
-  return computeUCCSDEnergy(CaSc, CbSc, epsilonA, epsilonB, eri, noccA, noccB, nbasis, onProgress);
+  const a = semicanonicalize(C, Fa, noccA), b = semicanonicalize(C, Fb, noccB);
+  return computeUCCSDEnergy(a.C, b.C, a.epsilon, b.epsilon, eri, noccA, noccB, nbasis, onProgress, [a.Fov, b.Fov]);
 }

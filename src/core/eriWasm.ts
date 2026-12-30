@@ -1,7 +1,9 @@
 /** WASM-accelerated ERI computation with JS fallback */
 
 import type { PrimitiveShell } from './types';
-import type { FloatArray } from '../linalg/matrix';
+import type { FloatArray, Matrix } from '../linalg/matrix';
+import { ERIStored } from './eri';
+import { semicanonicalize, singlesMP2Energy, singlesMP3Energy } from './semicanonical';
 
 /** Pack PrimitiveShell[] into a flat Float64Array for WASM transfer.
  *  Layout: 7 fields per shell [exponent, coefficient, x, y, z, shellType, basisIndex] */
@@ -768,94 +770,34 @@ export function computeUCCSDEnergyWasm(
 // ROHF WASM wrappers (semicanonical → UHF WASM)
 // ---------------------------------------------------------------------------
 
-import { Matrix } from '../linalg/matrix';
-import { jacobiEigen } from '../linalg/eigendecomposition';
-import { matmul, matmulAtB } from '../linalg/matmul';
 
-/** Build semicanonical orbitals from ROHF MO coefficients and Fock matrix.
- *  Block-diagonalizes F_MO within occ [0,nocc) and vir [nocc,N) blocks. */
-function semicanonicalize(
-  C: Matrix, FMO: Matrix, nocc: number, nbasis: number,
-): { Csc: Matrix; epsilon: Float64Array } {
-  const N = nbasis;
-  const nvir = N - nocc;
-  const U = Matrix.identity(N);
-  const eps = new Float64Array(N);
-
-  // Occupied block
-  if (nocc > 0) {
-    const occ = new Matrix(nocc, nocc);
-    for (let i = 0; i < nocc; i++)
-      for (let j = 0; j < nocc; j++)
-        occ.set(i, j, FMO.get(i, j));
-    const eig = jacobiEigen(occ);
-    for (let i = 0; i < nocc; i++) {
-      eps[i] = eig.eigenvalues[i];
-      for (let j = 0; j < nocc; j++)
-        U.set(i, j, eig.eigenvectors.get(i, j));
-    }
-  }
-
-  // Virtual block
-  if (nvir > 0) {
-    const vir = new Matrix(nvir, nvir);
-    for (let i = 0; i < nvir; i++)
-      for (let j = 0; j < nvir; j++)
-        vir.set(i, j, FMO.get(nocc + i, nocc + j));
-    const eig = jacobiEigen(vir);
-    for (let i = 0; i < nvir; i++) {
-      eps[nocc + i] = eig.eigenvalues[i];
-      for (let j = 0; j < nvir; j++)
-        U.set(nocc + i, nocc + j, eig.eigenvectors.get(i, j));
-    }
-  }
-
-  return { Csc: matmul(C, U), epsilon: eps };
-}
-
-/** Compute ROMP2 energy using WASM (semicanonical → UMP2 WASM).
- *  Returns null if WASM not available. */
+/** computeROMP2Energy using WASM. Returns null if WASM is not available. */
 export function computeROMP2EnergyWasm(
   eriData: FloatArray, coeff: Matrix,
   Fa: Matrix, Fb: Matrix,
   noccA: number, noccB: number, nbasis: number,
 ): number | null {
   if (!_wasmComputeUMP2) return null;
-  const FaMO = matmul(matmulAtB(coeff, Fa), coeff);
-  const FbMO = matmul(matmulAtB(coeff, Fb), coeff);
-  const { Csc: CaSc, epsilon: epsA } = semicanonicalize(coeff, FaMO, noccA, nbasis);
-  const { Csc: CbSc, epsilon: epsB } = semicanonicalize(coeff, FbMO, noccB, nbasis);
-  return _wasmComputeUMP2(eriData, CaSc.data, CbSc.data, epsA, epsB, noccA, noccB, nbasis);
+  const a = semicanonicalize(coeff, Fa, noccA), b = semicanonicalize(coeff, Fb, noccB);
+  return _wasmComputeUMP2(eriData, a.C.data, b.C.data, a.epsilon, b.epsilon, noccA, noccB, nbasis)
+    + singlesMP2Energy([a, b]);
 }
 
-/** Compute ROMP3 energy using WASM (semicanonical → UMP3 WASM).
- *  Returns null if WASM not available. */
+/** computeROMP3Energy using WASM. Returns null if WASM is not available. */
 export function computeROMP3EnergyWasm(
   eriData: FloatArray, coeff: Matrix,
   Fa: Matrix, Fb: Matrix,
   noccA: number, noccB: number, nbasis: number,
 ): { mp2: number; mp3: number } | null {
-  if (!_wasmComputeUMP3) return null;
-  const FaMO = matmul(matmulAtB(coeff, Fa), coeff);
-  const FbMO = matmul(matmulAtB(coeff, Fb), coeff);
-  const { Csc: CaSc, epsilon: epsA } = semicanonicalize(coeff, FaMO, noccA, nbasis);
-  const { Csc: CbSc, epsilon: epsB } = semicanonicalize(coeff, FbMO, noccB, nbasis);
-  return _wasmComputeUMP3(eriData, CaSc.data, CbSc.data, epsA, epsB, noccA, noccB, nbasis);
-}
-
-/** Compute ROCCSD energy using WASM (semicanonical → UCCSD WASM).
- *  Returns null if WASM not available. */
-export function computeROCCSDEnergyWasm(
-  eriData: FloatArray, coeff: Matrix,
-  Fa: Matrix, Fb: Matrix,
-  noccA: number, noccB: number, nbasis: number,
-): number | null {
-  if (!_wasmComputeUCCSD) return null;
-  const FaMO = matmul(matmulAtB(coeff, Fa), coeff);
-  const FbMO = matmul(matmulAtB(coeff, Fb), coeff);
-  const { Csc: CaSc, epsilon: epsA } = semicanonicalize(coeff, FaMO, noccA, nbasis);
-  const { Csc: CbSc, epsilon: epsB } = semicanonicalize(coeff, FbMO, noccB, nbasis);
-  return _wasmComputeUCCSD(eriData, CaSc.data, CbSc.data, epsA, epsB, noccA, noccB, nbasis);
+  const ump2 = _wasmComputeUMP2;
+  if (!_wasmComputeUMP3 || !ump2) return null;
+  const a = semicanonicalize(coeff, Fa, noccA), b = semicanonicalize(coeff, Fb, noccB);
+  const doubles = _wasmComputeUMP3(eriData, a.C.data, b.C.data, a.epsilon, b.epsilon, noccA, noccB, nbasis);
+  return {
+    mp2: doubles.mp2 + singlesMP2Energy([a, b]),
+    mp3: doubles.mp3 + singlesMP3Energy([a, b], new ERIStored(eriData, nbasis),
+      (Ca, Cb) => ump2(eriData, Ca.data, Cb.data, a.epsilon, b.epsilon, noccA, noccB, nbasis)),
+  };
 }
 
 // ---------------------------------------------------------------------------

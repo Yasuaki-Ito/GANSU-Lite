@@ -17,8 +17,7 @@
 
 import type { ERIStored } from './eri';
 import { Matrix, type FloatArray } from '../linalg/matrix';
-import { matmul, matmulAtB } from '../linalg/matmul';
-import { jacobiEigen } from '../linalg/eigendecomposition';
+import { semicanonicalize, singlesMP2Energy } from './semicanonical';
 
 /** Compute MP2 correlation energy from converged RHF results.
  *  @param C       MO coefficient matrix (AO x MO), columns sorted by orbital energy
@@ -267,10 +266,8 @@ export function computeUMP2Energy(
   return emp2;
 }
 
-/** Compute ROMP2 (semicanonical) correlation energy from converged ROHF results.
- *  1. Build semicanonical orbitals by block-diagonalizing Fα and Fβ in MO basis
- *  2. Call UMP2 with the resulting coefficients and orbital energies
- */
+/** MP2 correlation energy from converged ROHF results (ROHF-MBPT(2)): UMP2 over the
+ *  semicanonical orbitals plus the single excitations. */
 export function computeROMP2Energy(
   C: Matrix,
   Fa: Matrix, Fb: Matrix,
@@ -278,55 +275,6 @@ export function computeROMP2Energy(
   noccA: number, noccB: number,
   nbasis: number,
 ): number {
-  const N = nbasis;
-
-  // Transform Fock matrices to MO basis: F_MO = C^T F C
-  const FaMO = matmul(matmulAtB(C, Fa), C);
-  const FbMO = matmul(matmulAtB(C, Fb), C);
-
-  // 2-block semicanonical: α occ=[0,noccA) vir=[noccA,N), β occ=[0,noccB) vir=[noccB,N)
-  function semicanonicalize(FMO: Matrix, nocc: number): { U: Matrix; epsilon: Float64Array } {
-    const nvir = N - nocc;
-    const U = Matrix.identity(N);
-    const eps = new Float64Array(N);
-
-    // Occupied block
-    if (nocc > 0) {
-      const occ = new Matrix(nocc, nocc);
-      for (let i = 0; i < nocc; i++)
-        for (let j = 0; j < nocc; j++)
-          occ.set(i, j, FMO.get(i, j));
-      const eig = jacobiEigen(occ);
-      for (let i = 0; i < nocc; i++) {
-        eps[i] = eig.eigenvalues[i];
-        for (let j = 0; j < nocc; j++)
-          U.set(i, j, eig.eigenvectors.get(i, j));
-      }
-    }
-
-    // Virtual block
-    if (nvir > 0) {
-      const vir = new Matrix(nvir, nvir);
-      for (let i = 0; i < nvir; i++)
-        for (let j = 0; j < nvir; j++)
-          vir.set(i, j, FMO.get(nocc + i, nocc + j));
-      const eig = jacobiEigen(vir);
-      for (let i = 0; i < nvir; i++) {
-        eps[nocc + i] = eig.eigenvalues[i];
-        for (let j = 0; j < nvir; j++)
-          U.set(nocc + i, nocc + j, eig.eigenvectors.get(i, j));
-      }
-    }
-
-    return { U, epsilon: eps };
-  }
-
-  const { U: Ua, epsilon: epsA } = semicanonicalize(FaMO, noccA);
-  const { U: Ub, epsilon: epsB } = semicanonicalize(FbMO, noccB);
-
-  // Semicanonical coefficients: C_sc = C * U
-  const CaScf = matmul(C, Ua);
-  const CbScf = matmul(C, Ub);
-
-  return computeUMP2Energy(CaScf, CbScf, epsA, epsB, eri, noccA, noccB, N);
+  const a = semicanonicalize(C, Fa, noccA), b = semicanonicalize(C, Fb, noccB);
+  return computeUMP2Energy(a.C, b.C, a.epsilon, b.epsilon, eri, noccA, noccB, nbasis) + singlesMP2Energy([a, b]);
 }

@@ -581,6 +581,7 @@ pub fn compute_ump3(
         }
     }
 
-    let emp3 = epp + ehh + eph;
+    // The third-order ph term carries a minus sign relative to the sums above.
+    let emp3 = epp + ehh - eph;
     vec![emp2, emp3]
 }

@@ -24,7 +24,7 @@ import { Matrix } from '../linalg/matrix';
 import { RIData, defaultAuxBasis, defaultAuxBasisName } from './ri';
 import { computeRIMP2Energy, computeRIUMP2Energy } from './riMP2';
 import { atomicNumberToElementName } from './constants';
-import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm, computeROCCSDEnergyWasm } from './eriWasm';
+import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm } from './eriWasm';
 import type { EriBackend } from './hf';
 import type { SCFAccelMethod, SCFAccelParams } from './scfAccelerator';
 import { setCalibration, getWasmPostHFThreshold, type CalibrationData } from './calibration';
