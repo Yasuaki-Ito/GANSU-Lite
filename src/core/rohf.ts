@@ -6,6 +6,7 @@ import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, matmulAtB, matmulABt, traceProduct } from '../linalg/matmul';
 import { computeERIs } from './integrals2e';
 import type { EriBackend } from './hf';
+import type { SCFAccelerator } from './scfAccelerator';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
@@ -24,7 +25,11 @@ export class ROHF extends HF {
   private _eriK?: ERIStored; // exchange integrals of range-separated hybrids, α and β included
   private _riData?: RIData;
   private energy = 0;
+  /** Iterations with the current accelerator */
   private scfIter = 0;
+  private lastAccelerator?: SCFAccelerator;
+  /** Way out of an SCF that does not settle, once taken: plain steps, then extrapolation */
+  private descent?: 'steps' | 'extrapolate';
   private _lastVxcA?: Matrix;
   private _lastVxcB?: Matrix;
 
@@ -118,6 +123,22 @@ export class ROHF extends HF {
       const FeffMO = new Matrix(n, n);
       if (this._xcFunctional) shift = 0.05;
 
+      // Extrapolation can wander for good around a poor start (CN from the core guess).
+      // Then go downhill by plain steps with a large shift, and extrapolate again close to
+      // the solution. Calculations that converge normally never get here.
+      const residual = this.commutatorErrors()[0].data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      if (this.scfAccelerator !== this.lastAccelerator) {
+        this.lastAccelerator = this.scfAccelerator;
+        this.scfIter = 0;
+      }
+      const extrapolates = !['Damping', 'Level Shift'].includes(this.scfAccelerator?.name ?? '');
+      if (!this.descent && extrapolates && this.scfIter >= 40 && residual > 1e-2) this.descent = 'steps';
+      if (this.descent === 'steps' && residual < 1e-3) {
+        this.descent = 'extrapolate';
+        this.scfAccelerator?.reset();
+      }
+      if (this.descent) shift = 0.3;
+
       for (let i = 0; i < n; i++) {
         for (let j = i; j < n; j++) {
           // Determine subspace: 0=closed, 1=open, 2=virtual
@@ -168,7 +189,7 @@ export class ROHF extends HF {
       const PF = matmul(PtOrth, FeffOrth);
       const error = FP.subMatrix(PF);
 
-      if (this.scfAccelerator) {
+      if (this.scfAccelerator && this.descent !== 'steps') {
         const result = this.scfAccelerator.accelerate({
           fock: [copyToFloatArray(FeffOrth.data)],
           density: [copyToFloatArray(PtOrth.data)],
