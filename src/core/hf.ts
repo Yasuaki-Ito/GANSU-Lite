@@ -432,42 +432,37 @@ export abstract class HF {
     };
 
     const canStartFromAtoms = !this.startsFromAtoms && this.atomicDensity !== undefined;
-    if (this._xcFunctional?.type === 'meta-GGA') { // no response of these functionals
-      if (canStartFromAtoms) await attempt(fromAtoms, true);
-    } else {
-      // The two-electron part lowers the eigenvalues below the orbital gaps mostly by exchange
-      // (by up to 0.56 Eh in HF for a set of diatomics); far above that, save the time
-      const rs = this._xcFunctional?.rangeSeparation;
-      const exchange = !this._xcFunctional ? 1 : rs ? rs.alpha + rs.beta : this._xcFunctional.exactExchangeFraction;
-      const stableGap = 0.1 + 0.7 * exchange;
-      const analyse = async () => {
-        const result = await this.analyseRestricted(stableGap);
-        if (!result) return null;
-        const unstable = result.eigenvalue < UNSTABLE_THRESHOLD;
-        callbacks?.onProgress?.(
-          `${label} stability: lowest Hessian eigenvalue ${result.eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})`,
-        );
-        return unstable ? result : null;
-      };
-      let result = await analyse();
-      if (result && canStartFromAtoms && await attempt(fromAtoms, true)) result = await analyse();
-      if (result) {
-        const { vector, pairs } = result;
-        const main = pairs!.map((pair, k) => ({ pair, weight: Math.abs(vector[k]) }))
-          .filter(({ weight }) => weight > 0.15)
-          .sort((x, y) => y.weight - x.weight).slice(0, 4);
-        // Of the solution analysed: a better one found on the way has other orbitals
-        const analysed = this.saveState();
-        for (const { pair: [a, i] } of main) {
-          await attempt(() => {
-            analysed();
-            this.swapOrbitals(i, a);
-            this.computeDensityMatrix();
-          }, false);
-        }
+    // The two-electron part lowers the eigenvalues below the orbital gaps mostly by exchange
+    // (by up to 0.56 Eh in HF for a set of diatomics); far above that, save the time
+    const rs = this._xcFunctional?.rangeSeparation;
+    const exchange = !this._xcFunctional ? 1 : rs ? rs.alpha + rs.beta : this._xcFunctional.exactExchangeFraction;
+    const stableGap = 0.1 + 0.7 * exchange;
+    const analyse = async () => {
+      const result = await this.analyseRestricted(stableGap);
+      if (!result) return null;
+      const unstable = result.eigenvalue < UNSTABLE_THRESHOLD;
+      callbacks?.onProgress?.(
+        `${label} stability: lowest Hessian eigenvalue ${result.eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})`,
+      );
+      return unstable ? result : null;
+    };
+    let result = await analyse();
+    if (result && canStartFromAtoms && await attempt(fromAtoms, true)) result = await analyse();
+    if (result) {
+      const { vector, pairs } = result;
+      const main = pairs!.map((pair, k) => ({ pair, weight: Math.abs(vector[k]) }))
+        .filter(({ weight }) => weight > 0.15)
+        .sort((x, y) => y.weight - x.weight).slice(0, 4);
+      // Of the solution analysed: a better one found on the way has other orbitals
+      const analysed = this.saveState();
+      for (const { pair: [a, i] } of main) {
+        await attempt(() => {
+          analysed();
+          this.swapOrbitals(i, a);
+          this.computeDensityMatrix();
+        }, false);
       }
     }
-
     if (tried > 0) {
       callbacks?.onProgress?.(replaced
         ? `${label}: a lower solution was found by other starts (${tried} tried): E = ${best.toFixed(10)}, ${(best - energy).toFixed(6)} Eh`

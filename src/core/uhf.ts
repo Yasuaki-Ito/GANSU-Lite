@@ -406,11 +406,6 @@ export class UHF extends HF {
    */
   protected async afterConvergence(callbacks?: SCFCallbacks): Promise<boolean> {
     const label = this.label;
-    if (this._xcFunctional?.type === 'meta-GGA') {
-      callbacks?.onProgress?.(`${label} stability: not analysed (no response of meta-GGA functionals)`);
-      return false;
-    }
-
     const result = await this.analyseStability();
     if (!result) return false; // no occupied or no virtual orbital
 
