@@ -74,16 +74,73 @@ const D2_S6: Record<string, number> = {
   // No official D2 value for SVWN (LDA) — fall back to 1.0 default.
 };
 
-export interface D2Result {
-  energy: number;       // Total dispersion energy in Hartree
-  pairs: number;        // Number of atom pairs included
+/** Energy of one atom pair and its first and second derivatives with respect to the distance. */
+interface PairTerm { e: number; de: number; d2e: number }
+
+interface PairSum {
+  energy: number;         // Hartree
+  gradient: Float64Array; // dE/dR, 3N (Eh/bohr)
+  hessian: Float64Array;  // d²E/dR², 3N × 3N (Eh/bohr²)
+  pairs: number;
+}
+
+/** Sum a pair potential over all atom pairs with C6 data (Z = 1–36).
+ *  pairTerm gets both atomic numbers, C6_AB (Eh·Bohr⁶) and the distance (Bohr). */
+function sumOverPairs(
+  atoms: Atom[],
+  pairTerm: (Za: number, Zb: number, C6ab: number, r: number) => PairTerm,
+): PairSum {
+  const n3 = 3 * atoms.length;
+  const gradient = new Float64Array(n3);
+  const hessian = new Float64Array(n3 * n3);
+  let energy = 0;
+  let pairs = 0;
+  for (let a = 0; a < atoms.length; a++) {
+    const Za = atoms[a].atomicNumber;
+    const C6a = D2_C6_JNM6MOL[Za];
+    if (!C6a) continue;
+    for (let b = a + 1; b < atoms.length; b++) {
+      const Zb = atoms[b].atomicNumber;
+      const C6b = D2_C6_JNM6MOL[Zb];
+      if (!C6b) continue;
+
+      const d = [
+        atoms[a].coordinate.x - atoms[b].coordinate.x,
+        atoms[a].coordinate.y - atoms[b].coordinate.y,
+        atoms[a].coordinate.z - atoms[b].coordinate.z,
+      ];
+      const r = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      if (r < 1e-6) continue;
+
+      // C6 combination rule: geometric mean
+      const { e, de, d2e } = pairTerm(Za, Zb, Math.sqrt(C6a * C6b) * C6_JNM6MOL_TO_AU, r);
+      energy += e;
+      pairs++;
+      for (let i = 0; i < 3; i++) {
+        const g = de * d[i] / r;
+        gradient[3 * a + i] += g;
+        gradient[3 * b + i] -= g;
+        for (let j = 0; j < 3; j++) {
+          const h = (d2e - de / r) * d[i] * d[j] / (r * r) + (i === j ? de / r : 0);
+          hessian[(3 * a + i) * n3 + 3 * a + j] += h;
+          hessian[(3 * b + i) * n3 + 3 * b + j] += h;
+          hessian[(3 * a + i) * n3 + 3 * b + j] -= h;
+          hessian[(3 * b + i) * n3 + 3 * a + j] -= h;
+        }
+      }
+    }
+  }
+  return { energy, gradient, hessian, pairs };
+}
+
+export interface D2Result extends PairSum {
   s6: number;           // Scaling factor used
 }
 
 /** Compute Grimme D2 dispersion correction for a molecule.
  *  @param atoms atoms with .atomicNumber and .coordinate (in Bohr)
  *  @param functional name used to pick s6 (case-insensitive)
- *  @returns dispersion energy in Hartree (negative for attractive interactions)
+ *  @returns dispersion energy (negative for attractive interactions) and its derivatives
  */
 export function computeD2Dispersion(
   atoms: Atom[],
@@ -92,40 +149,21 @@ export function computeD2Dispersion(
   const key = (functional ?? '').toUpperCase();
   const s6 = D2_S6[key] ?? 1.0;
 
-  let energy = 0;
-  let pairs = 0;
-  for (let a = 0; a < atoms.length; a++) {
-    const Za = atoms[a].atomicNumber;
-    if (Za < 1 || Za > 36) continue;
-    const C6a = D2_C6_JNM6MOL[Za];
-    const R0a = D2_R0_ANG[Za];
-    if (C6a === 0) continue;
-    for (let b = a + 1; b < atoms.length; b++) {
-      const Zb = atoms[b].atomicNumber;
-      if (Zb < 1 || Zb > 36) continue;
-      const C6b = D2_C6_JNM6MOL[Zb];
-      const R0b = D2_R0_ANG[Zb];
-      if (C6b === 0) continue;
-
-      const dx = atoms[a].coordinate.x - atoms[b].coordinate.x;
-      const dy = atoms[a].coordinate.y - atoms[b].coordinate.y;
-      const dz = atoms[a].coordinate.z - atoms[b].coordinate.z;
-      const r = Math.sqrt(dx * dx + dy * dy + dz * dz); // Bohr (coords are in Bohr)
-      if (r < 1e-6) continue;
-
-      // C6 combination rule: geometric mean
-      const C6ab_jnm6 = Math.sqrt(C6a * C6b);
-      const C6ab = C6ab_jnm6 * C6_JNM6MOL_TO_AU; // Eh·Bohr⁶
-
-      // R0 combination: sum of vdW radii (in Bohr for damping comparison)
-      const Rr = (R0a + R0b) * ANG_TO_BOHR;
-
-      const f_damp = 1.0 / (1.0 + Math.exp(-D2_DAMP_D * (r / Rr - 1.0)));
-      energy -= s6 * f_damp * C6ab / Math.pow(r, 6);
-      pairs++;
-    }
-  }
-  return { energy, pairs, s6 };
+  const sum = sumOverPairs(atoms, (Za, Zb, C6ab, r) => {
+    // R0 combination: sum of vdW radii (in Bohr for damping comparison)
+    const Rr = (D2_R0_ANG[Za] + D2_R0_ANG[Zb]) * ANG_TO_BOHR;
+    const k = D2_DAMP_D / Rr;
+    const f = 1.0 / (1.0 + Math.exp(-D2_DAMP_D * (r / Rr - 1.0)));
+    const df = k * f * (1 - f);
+    const d2f = k * df * (1 - 2 * f);
+    const c = -s6 * C6ab / Math.pow(r, 6);
+    return {
+      e: c * f,
+      de: c * (df - 6 * f / r),
+      d2e: c * (d2f - 12 * df / r + 42 * f / (r * r)),
+    };
+  });
+  return { ...sum, s6 };
 }
 
 /** Whether the functional has an official D2 s6 parameter. */
@@ -173,9 +211,7 @@ const D3BJ_PARAMS: Record<string, { s6: number; s8: number; a1: number; a2: numb
   'TPSS':  { s6: 1.000, s8: 1.9435, a1: 0.4535, a2: 4.4752 },
 };
 
-export interface D3BJResult {
-  energy: number;
-  pairs: number;
+export interface D3BJResult extends PairSum {
   s6: number;
   s8: number;
   a1: number;
@@ -191,46 +227,25 @@ export function computeD3BJDispersion(
   const key = (functional ?? '').toUpperCase();
   const p = D3BJ_PARAMS[key] ?? { s6: 1.0, s8: 1.0, a1: 0.4, a2: 5.0 };
 
-  let energy = 0;
-  let pairs = 0;
-  for (let a = 0; a < atoms.length; a++) {
-    const Za = atoms[a].atomicNumber;
-    if (Za < 1 || Za >= D2_C6_JNM6MOL.length) continue;
-    const C6a = D2_C6_JNM6MOL[Za];
-    if (C6a === 0) continue;
-    const Qa = D3_Q[Za] ?? 5.0;
-    for (let b = a + 1; b < atoms.length; b++) {
-      const Zb = atoms[b].atomicNumber;
-      if (Zb < 1 || Zb >= D2_C6_JNM6MOL.length) continue;
-      const C6b = D2_C6_JNM6MOL[Zb];
-      if (C6b === 0) continue;
-      const Qb = D3_Q[Zb] ?? 5.0;
+  // -c / (rⁿ + dampⁿ)
+  const bjTerm = (c: number, n: number, damp: number, r: number): PairTerm => {
+    const rn = Math.pow(r, n);
+    const den = rn + Math.pow(damp, n);
+    const e = -c / den;
+    const q = n * rn / (r * den); // -e'/e
+    return { e, de: -e * q, d2e: e * (2 * q * q - (n - 1) * q / r) };
+  };
 
-      const dx = atoms[a].coordinate.x - atoms[b].coordinate.x;
-      const dy = atoms[a].coordinate.y - atoms[b].coordinate.y;
-      const dz = atoms[a].coordinate.z - atoms[b].coordinate.z;
-      const r2 = dx * dx + dy * dy + dz * dz;
-      if (r2 < 1e-12) continue;
-      const r = Math.sqrt(r2);
-
-      // C6 in atomic units (Eh·Bohr⁶)
-      const C6ab = Math.sqrt(C6a * C6b) * C6_JNM6MOL_TO_AU;
-      // C8 = 3·sqrt(Q_A·Q_B)·C6_AB (BJ recipe; coefficient 3 for s/p atoms)
-      const C8ab = 3.0 * Math.sqrt(Qa * Qb) * C6ab;
-      // BJ critical radius
-      const R_BJ = Math.sqrt(C8ab / C6ab);
-      const damp = p.a1 * R_BJ + p.a2;
-      const damp6 = Math.pow(damp, 6);
-      const damp8 = Math.pow(damp, 8);
-      const r6 = r2 * r2 * r2;
-      const r8 = r6 * r2;
-
-      energy -= p.s6 * C6ab / (r6 + damp6);
-      energy -= p.s8 * C8ab / (r8 + damp8);
-      pairs++;
-    }
-  }
-  return { energy, pairs, ...p };
+  const sum = sumOverPairs(atoms, (Za, Zb, C6ab, r) => {
+    // C8 = 3·sqrt(Q_A·Q_B)·C6_AB (BJ recipe; coefficient 3 for s/p atoms)
+    const C8ab = 3.0 * Math.sqrt((D3_Q[Za] ?? 5.0) * (D3_Q[Zb] ?? 5.0)) * C6ab;
+    // BJ critical radius
+    const damp = p.a1 * Math.sqrt(C8ab / C6ab) + p.a2;
+    const t6 = bjTerm(p.s6 * C6ab, 6, damp, r);
+    const t8 = bjTerm(p.s8 * C8ab, 8, damp, r);
+    return { e: t6.e + t8.e, de: t6.de + t8.de, d2e: t6.d2e + t8.d2e };
+  });
+  return { ...sum, ...p };
 }
 
 /** Whether the functional has an official D3-BJ parameter set. */
@@ -240,14 +255,12 @@ export function isD3BJParameterized(functional: string): boolean {
 
 export type DispersionMethod = 'none' | 'd2' | 'd3bj';
 
-export interface DispersionResult {
+export interface DispersionResult extends PairSum {
   method: DispersionMethod;
-  energy: number;
   s6?: number;
   s8?: number;
   a1?: number;
   a2?: number;
-  pairs: number;
 }
 
 /** Top-level dispatcher: compute dispersion correction by method name. */
@@ -256,12 +269,8 @@ export function computeDispersion(
   method: DispersionMethod,
   functional?: string,
 ): DispersionResult {
-  if (method === 'd2') {
-    const r = computeD2Dispersion(atoms, functional);
-    return { method: 'd2', energy: r.energy, s6: r.s6, pairs: r.pairs };
-  } else if (method === 'd3bj') {
-    const r = computeD3BJDispersion(atoms, functional);
-    return { method: 'd3bj', energy: r.energy, s6: r.s6, s8: r.s8, a1: r.a1, a2: r.a2, pairs: r.pairs };
-  }
-  return { method: 'none', energy: 0, pairs: 0 };
+  if (method === 'd2') return { method, ...computeD2Dispersion(atoms, functional) };
+  if (method === 'd3bj') return { method, ...computeD3BJDispersion(atoms, functional) };
+  const n3 = 3 * atoms.length;
+  return { method: 'none', energy: 0, gradient: new Float64Array(n3), hessian: new Float64Array(n3 * n3), pairs: 0 };
 }

@@ -211,6 +211,11 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     else if (basisPurity === 'spherical') basisSet.pure = true;
     const betaToAlpha = Math.floor((multiplicity - 1) / 2);
     const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
+    // Dispersion correction: only depends on the geometry. The legacy `runD2` boolean is
+    // still accepted; `dispersion` selects between 'd2' and 'd3bj'.
+    const dispMethod: DispersionMethod = dispersion ?? (runD2 ? 'd2' : 'none');
+    const disp = computeDispersion(mol.atoms, dispMethod, dftConfig?.functional ?? method);
+
     const basisDesc = mol.sphericalTransform
       ? `${mol.numSpherical} spherical (${mol.numBasis} Cartesian)`
       : `${mol.numBasis}`;
@@ -451,6 +456,10 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           isDFTGrad ? { functional: hf.xcFunctional!, grid: hf.grid! } : undefined,
         );
         gradient = Array.from(gradResult.total);
+        if (dispMethod !== 'none') {
+          for (let i = 0; i < gradient.length; i++) gradient[i] += disp.gradient[i];
+          post({ type: 'progress', message: `Gradient includes the ${dispMethod.toUpperCase()} dispersion correction.` });
+        }
         const maxF = Math.max(...gradient.map(Math.abs));
         post({ type: 'progress', message: `Gradient computed: max |force| = ${maxF.toExponential(4)} Eh/bohr` });
         post({ type: 'step', id: 'gradient', status: 'done', detail: `max ${maxF.toExponential(2)}` });
@@ -470,18 +479,18 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         const hessResult = await computeHessianAuto(
           mol.atoms.map(a => a.atomicNumber), refCoords, basisSet, charge, 5e-4,
           (msg) => post({ type: 'progress', message: msg }),
-          dftConfig, ri !== false,
+          dftConfig, ri !== false, dispMethod !== 'none' ? disp.hessian : undefined,
         );
         frequencies = hessResult.frequencies;
         irIntensities = hessResult.intensities;
         zpe = hessResult.zpe;
-        // Set E_elec and recompute thermo totals
+        // Set E_elec (with the dispersion correction, as the frequencies) and recompute thermo totals
         if (hessResult.thermo) {
           const th = hessResult.thermo;
-          th.E_elec = totalEnergy;
-          th.E_tot = totalEnergy + th.thermalCorr;
-          th.H = totalEnergy + th.enthalpyCorr;
-          th.G = totalEnergy + th.gibbsCorr;
+          th.E_elec = totalEnergy + disp.energy;
+          th.E_tot = th.E_elec + th.thermalCorr;
+          th.H = th.E_elec + th.enthalpyCorr;
+          th.G = th.E_elec + th.gibbsCorr;
           thermo = th;
         }
         const nReal = frequencies.filter(f => f > 50).length;
@@ -710,15 +719,11 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     post({ type: 'step', id: 'properties', status: 'done' });
 
     // ── Dispersion correction (post-SCF) ──
-    // Backwards compatible: legacy `runD2` boolean still accepted; new
-    // `dispersion` field selects between 'd2' and 'd3bj'.
     let d2Energy: number | undefined;
     let dispersionEnergy: number | undefined;
     let dispersionMethodOut: DispersionMethod | undefined;
-    const dispMethod: DispersionMethod = dispersion ?? (runD2 ? 'd2' : 'none');
     if (dispMethod !== 'none') {
-      const functionalKey = dftConfig?.functional ?? method;
-      const r = computeDispersion(mol.atoms, dispMethod, functionalKey);
+      const r = disp;
       dispersionEnergy = r.energy;
       dispersionMethodOut = r.method;
       if (dispMethod === 'd2') d2Energy = r.energy;  // legacy field

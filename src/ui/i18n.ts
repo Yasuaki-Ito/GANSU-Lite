@@ -309,7 +309,7 @@ const translations: Record<Lang, Record<string, string>> = {
 
     // Nuclear gradient
     'res.gradient': 'Nuclear Gradient',
-    'res.gradientTip': 'Analytic derivative of total energy with respect to nuclear coordinates (dE/dR)',
+    'res.gradientTip': 'Analytic derivative of total energy with respect to nuclear coordinates (dE/dR). Includes the dispersion correction when one is selected.',
     'res.maxForce': 'Max |Force|',
     'res.rmsForce': 'RMS Force',
 
@@ -981,7 +981,7 @@ const translations: Record<Lang, Record<string, string>> = {
 
     // 核座標微分
     'res.gradient': '核座標微分',
-    'res.gradientTip': 'エネルギーの核座標に対する解析的微分 (dE/dR)',
+    'res.gradientTip': 'エネルギーの核座標に対する解析的微分 (dE/dR)。分散補正を選んだ場合はその分も含む',
     'res.maxForce': '最大 |力|',
     'res.rmsForce': 'RMS 力',
 

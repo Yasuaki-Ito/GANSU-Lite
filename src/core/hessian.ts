@@ -70,7 +70,8 @@ export interface HessianResult {
 /** Compute the Hessian by central finite differences of the analytic gradient.
  *  For N atoms, requires 6N SCF+gradient evaluations.
  *  When dftConfig is provided, uses RKS gradient (analytic), with RI-J for pure
- *  functionals unless riJ is false. */
+ *  functionals unless riJ is false.
+ *  extraHessian (3N × 3N, e.g. a dispersion correction) is added before the vibrational analysis. */
 export async function computeNumericalHessian(
   atomicNumbers: number[],
   refCoords: Float64Array,
@@ -80,6 +81,7 @@ export async function computeNumericalHessian(
   onProgress?: (msg: string) => void,
   dftConfig?: DFTConfig,
   riJ = true,
+  extraHessian?: Float64Array,
 ): Promise<HessianResult> {
   const nAtom = atomicNumbers.length;
   const n3 = 3 * nAtom;
@@ -149,6 +151,8 @@ export async function computeNumericalHessian(
       hessian[j * n3 + i] = avg;
     }
 
+  if (extraHessian) for (let i = 0; i < hessian.length; i++) hessian[i] += extraHessian[i];
+
   // ── Vibrational analysis ──
   const masses = atomicNumbers.map(getAtomicMass);
   const { frequencies, modes, zpe, sortedEigvecs } = diagonalizeMassWeighted(hessian, n3, masses, refCoords);
@@ -189,6 +193,7 @@ export async function computeAnalyticalHessianFull(
   basis: BasisSet,
   charge: number,
   onProgress?: (msg: string) => void,
+  extraHessian?: Float64Array,
 ): Promise<HessianResult> {
   const nAtom = atomicNumbers.length;
   const n3 = 3 * nAtom;
@@ -212,6 +217,8 @@ export async function computeAnalyticalHessianFull(
     nocc, rhf.density, rhf.coefficients, rhf.orbitalEnergies, rhf.eriStore,
     onProgress,
   );
+
+  if (extraHessian) for (let i = 0; i < hessian.length; i++) hessian[i] += extraHessian[i];
 
   // Vibrational analysis
   const masses = atomicNumbers.map(getAtomicMass);
@@ -271,6 +278,7 @@ export async function computeHessianAuto(
   onProgress?: (msg: string) => void,
   dftConfig?: DFTConfig,
   riJ = true,
+  extraHessian?: Float64Array,
 ): Promise<HessianResult> {
   const nAtom = atomicNumbers.length;
   // Estimate nbasis to choose method
@@ -284,13 +292,13 @@ export async function computeHessianAuto(
 
   if (dftConfig) {
     onProgress?.(`Numerical KS (${nAtom} atoms, ${nbasis} basis, ${dftConfig.functional})`);
-    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress, dftConfig, riJ);
+    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress, dftConfig, riJ, extraHessian);
   } else if (nbasis >= 20) {
     onProgress?.(`Analytical (${nAtom} atoms, ${nbasis} basis)`);
-    return computeAnalyticalHessianFull(atomicNumbers, refCoords, basis, charge, onProgress);
+    return computeAnalyticalHessianFull(atomicNumbers, refCoords, basis, charge, onProgress, extraHessian);
   } else {
     onProgress?.(`Numerical (${nAtom} atoms, ${nbasis} basis)`);
-    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress);
+    return computeNumericalHessian(atomicNumbers, refCoords, basis, charge, h, onProgress, undefined, riJ, extraHessian);
   }
 }
 
