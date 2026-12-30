@@ -6,12 +6,12 @@ import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, traceProduct } from '../linalg/matmul';
 import { computeERIs, computeLongRangeERIs } from './integrals2e';
-import type { EriBackend, SCFCallbacks } from './hf';
+import type { EriBackend } from './hf';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockRhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
-import { lowestRestrictedStability } from './uhfStability';
+import { lowestRestrictedStability, swapColumns } from './uhfStability';
 
 export class RHF extends HF {
   protected readonly methodName = 'RHF';
@@ -70,25 +70,27 @@ export class RHF extends HF {
 
   // ── Internal stability ─────────────────────────────────────────────
 
-  protected afterConvergence(callbacks?: SCFCallbacks) {
-    return this.restartIfUnstable(() => this.analyseStability(), callbacks);
-  }
-
-  private analyseStability() {
+  protected analyseRestricted(stableGap: number) {
     const { coefficientMatrix: C, fockMatrix: F, numAlphaSpins: no } = this;
-    const rs = this._xcFunctional?.rangeSeparation;
-    const LR = this._eriLR;
-    const eriK = rs && LR
-      ? new ERIStored(this.eri.data.map((v, k) => rs.alpha * v + rs.beta * LR.data[k]), this.numBasis)
-      : undefined;
     return lowestRestrictedStability({
       coeff: C, fock: [F, F], nocc: [no, no], numMO: this.numMO,
-      response: this.stabilityResponse([C, C], this.eri, eriK, this._riData),
-    });
+      response: () => {
+        const rs = this._xcFunctional?.rangeSeparation;
+        const LR = this._eriLR;
+        const eriK = rs && LR
+          ? new ERIStored(this.eri.data.map((v, k) => rs.alpha * v + rs.beta * LR.data[k]), this.numBasis)
+          : undefined;
+        return this.stabilityResponse([C, C], this.eri, eriK, this._riData);
+      },
+    }, stableGap);
   }
 
   protected clearOrbitals() {
     this.coefficientMatrix = undefined!;
+  }
+
+  protected swapOrbitals(i: number, a: number) {
+    this.coefficientMatrix = swapColumns(this.coefficientMatrix, i, a);
   }
 
   protected orbitalState() {

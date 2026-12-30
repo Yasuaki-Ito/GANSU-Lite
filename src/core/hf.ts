@@ -14,6 +14,7 @@ import type { GridPoint, GridLevel } from './grid';
 import type { RIData } from './ri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import { XCResponse } from './xcResponse';
+import { densityAsymmetry, type Asymmetry } from './symmetry';
 import {
   columns, symmetricProduct, UNSTABLE_THRESHOLD, type ResponseBuilder, type StabilityResult,
 } from './uhfStability';
@@ -347,51 +348,137 @@ export abstract class HF {
   protected abstract orbitalState(): object;
 
   /**
-   * Called when the SCF has converged. A subclass that finds a way further down says how
-   * the SCF goes on: 'continue' from the orbitals, density, Fock matrices and energy it has
-   * left here, or 'restart' from the density and its Fock matrices alone. Returning false
-   * must leave the state untouched.
+   * Called when the SCF has converged. A subclass that finds a way further down leaves its
+   * orbitals, density, Fock matrices and energy at the new starting point and returns true:
+   * the SCF then goes on from there. Returning false must leave the state untouched.
    */
-  protected abstract afterConvergence(callbacks?: SCFCallbacks): Promise<false | 'continue' | 'restart'>;
+  protected async afterConvergence(_callbacks?: SCFCallbacks): Promise<boolean> {
+    return false;
+  }
 
-  /** Atomic densities (SAD), for a second start of RHF and ROHF */
+  /** Atomic densities (SAD) */
   protected atomicDensity?: () => Matrix;
-  private restarted = false;
+  private startsFromAtoms = false;
 
   setAtomicDensity(density: () => Matrix) {
     this.atomicDensity = density;
   }
 
+  /** Start from the atomic densities. Unlike a density given by setInitialDensityGuess, which
+   *  is taken to belong to the wanted state, the solution reached is checked. */
+  useAtomicDensityGuess() {
+    this.startsFromAtoms = true;
+  }
+
+  /** Orbital Hessian of RHF and ROHF; null if there is nothing to check */
+  protected async analyseRestricted(_stableGap: number): Promise<StabilityResult | null> {
+    return null;
+  }
   /** Forget the orbitals, as before the first iteration (RHF, ROHF) */
   protected clearOrbitals(): void {}
+  /** Exchange two orbitals (RHF, ROHF) */
+  protected swapOrbitals(_i: number, _a: number): void {}
 
   /**
-   * RHF and ROHF from the bare core or GWH guess often fill the wrong orbitals (N2/STO-3G:
-   * 0.7 Eh too high), which leaves a saddle point. Then start once more from the atomic
-   * densities; the lower solution is kept. The instability itself is not followed as in UHF:
-   * it also leads to solutions of broken symmetry, such as an N2+ with a dipole moment. A
-   * given density (SAD, or a neighbouring geometry) is trusted.
+   * RHF and ROHF can converge with the wrong orbitals filled: often from the core or GWH guess
+   * (N2/STO-3G: 0.7 Eh too high), now and then from atomic densities (stretched CN). Such a
+   * solution is a saddle point. Then try the atomic densities, and the solutions that differ by
+   * the two orbitals the unstable direction mixes, and keep the lowest one.
+   *
+   * The unstable direction itself is not followed as in UHF: it also leads to solutions of
+   * broken symmetry, such as an N2+ with a dipole moment.
    */
-  protected async restartIfUnstable(
-    analyse: () => Promise<StabilityResult | null>, callbacks?: SCFCallbacks,
-  ): Promise<false | 'restart'> {
-    if (this.initialDensityGuess || !this.atomicDensity || this.restarted) return false;
-    if (this._xcFunctional?.type !== 'meta-GGA') { // no response of these functionals: always restart
-      const result = await analyse();
-      if (!result) return false;
-      const unstable = result.eigenvalue < UNSTABLE_THRESHOLD;
-      callbacks?.onProgress?.(
-        `${this.label} stability: lowest Hessian eigenvalue ${result.eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})`,
-      );
-      if (!unstable) return false;
+  private async searchLower(energy: number, callbacks: SCFCallbacks | undefined, iterations: number): Promise<number> {
+    if (this.initialDensityGuess || (this.methodName === 'UHF')) return energy;
+    const label = this.label;
+    const silent: SCFCallbacks = {
+      scfAccelMethod: callbacks?.scfAccelMethod, scfAccelParams: callbacks?.scfAccelParams,
+      tightConvergence: callbacks?.tightConvergence,
+    };
+    let best = energy, tried = 0, replaced = false;
+    let restoreBest = this.saveState();
+    let bestIterations: [number, number][] = [];
+
+    /** Converge from a start; true if that is the best solution so far */
+    const attempt = async (start: () => void, mayBreakSymmetry: boolean): Promise<boolean> => {
+      const before = this.asymmetry();
+      start();
+      await this.computeFockMatrix();
+      this.computeEnergy();
+      tried++;
+      const steps: [number, number][] = [];
+      const r = await this.runSCF({ ...silent, onIteration: (_i, e, d) => steps.push([e, d]) });
+      // Less is the same state turned against the integration grid, not another one
+      if (r.converged && r.energy < best - 1e-4) {
+        const after = this.asymmetry();
+        if (mayBreakSymmetry ||
+          (after.inversion <= Math.max(1e-2, 1.5 * before.inversion) && after.rest <= Math.max(0.2, 1.5 * before.rest))) {
+          best = r.energy;
+          restoreBest = this.saveState();
+          bestIterations = steps;
+          replaced = true;
+          return true;
+        }
+        callbacks?.onProgress?.(
+          `${label}: a solution at E = ${r.energy.toFixed(10)} is lower but lacks the symmetry of the molecule; not used`,
+        );
+      }
+      restoreBest();
+      return false;
+    };
+    const fromAtoms = () => {
+      this.clearOrbitals();
+      this.setInitialDensity(this.atomicDensity!());
+    };
+
+    const canStartFromAtoms = !this.startsFromAtoms && this.atomicDensity !== undefined;
+    if (this._xcFunctional?.type === 'meta-GGA') { // no response of these functionals
+      if (canStartFromAtoms) await attempt(fromAtoms, true);
+    } else {
+      // The two-electron part lowers the eigenvalues below the orbital gaps mostly by exchange
+      // (by up to 0.56 Eh in HF for a set of diatomics); far above that, save the time
+      const rs = this._xcFunctional?.rangeSeparation;
+      const exchange = !this._xcFunctional ? 1 : rs ? rs.alpha + rs.beta : this._xcFunctional.exactExchangeFraction;
+      const stableGap = 0.1 + 0.7 * exchange;
+      const analyse = async () => {
+        const result = await this.analyseRestricted(stableGap);
+        if (!result) return null;
+        const unstable = result.eigenvalue < UNSTABLE_THRESHOLD;
+        callbacks?.onProgress?.(
+          `${label} stability: lowest Hessian eigenvalue ${result.eigenvalue.toFixed(8)} (${unstable ? 'unstable' : 'stable'})`,
+        );
+        return unstable ? result : null;
+      };
+      let result = await analyse();
+      if (result && canStartFromAtoms && await attempt(fromAtoms, true)) result = await analyse();
+      if (result) {
+        const { vector, pairs } = result;
+        const main = pairs!.map((pair, k) => ({ pair, weight: Math.abs(vector[k]) }))
+          .filter(({ weight }) => weight > 0.15)
+          .sort((x, y) => y.weight - x.weight).slice(0, 4);
+        // Of the solution analysed: a better one found on the way has other orbitals
+        const analysed = this.saveState();
+        for (const { pair: [a, i] } of main) {
+          await attempt(() => {
+            analysed();
+            this.swapOrbitals(i, a);
+            this.computeDensityMatrix();
+          }, false);
+        }
+      }
     }
-    this.restarted = true;
-    this.lowestSaddle = { energy: this.getTotalEnergy(), restore: this.saveState() };
-    callbacks?.onProgress?.('This may not be the lowest solution: SCF starts again from atomic densities (SAD)');
-    this.clearOrbitals();
-    this.setInitialDensity(this.atomicDensity());
-    await this.computeFockMatrix();
-    return 'restart';
+
+    if (tried > 0) {
+      callbacks?.onProgress?.(replaced
+        ? `${label}: a lower solution was found by other starts (${tried} tried): E = ${best.toFixed(10)}, ${(best - energy).toFixed(6)} Eh`
+        : `${label}: no better solution from other starts (${tried} tried)`);
+    }
+    bestIterations.forEach(([e, d], k) => callbacks?.onIteration?.(iterations + k, e, d));
+    return best;
+  }
+
+  private asymmetry(): Asymmetry {
+    return densityAsymmetry(this.allDensities(), this.atoms, this.primitiveShells, this.normFactors, this.numBasis);
   }
 
   /** Remember the converged state; the returned function puts it back. */
@@ -500,23 +587,27 @@ export abstract class HF {
   /** Run the SCF procedure */
   async solve(callbacks?: SCFCallbacks): Promise<number> {
     this.lowestSaddle = undefined;
-    this.restarted = false;
-    const energy = await this.iterate(callbacks);
+    await this.prepare(callbacks);
+    callbacks?.onPhase?.('scf', 'start');
+    let { energy, converged, iterations } = await this.runSCF(callbacks);
 
-    // The SCF is not a descent: going on, it can still end above the point it left.
+    // The SCF is not a descent: after a rotation it can still end above the point it left.
     const saddle = this.lowestSaddle as { energy: number; restore: () => void } | undefined;
-    if (!saddle || energy <= saddle.energy + 1e-7) return energy;
-    saddle.restore();
-    callbacks?.onProgress?.(
-      `Warning: the SCF ended higher (E = ${energy.toFixed(10)}); back to the lowest converged, unstable solution`,
-    );
-    return this.getTotalEnergy();
+    if (saddle && energy > saddle.energy + 1e-7) {
+      saddle.restore();
+      callbacks?.onProgress?.(
+        `Warning: the SCF ended higher (E = ${energy.toFixed(10)}); back to the lowest converged, unstable solution`,
+      );
+      energy = this.getTotalEnergy();
+    }
+    if (converged) energy = await this.searchLower(energy, callbacks, iterations);
+    callbacks?.onPhase?.('scf', 'done');
+    return energy;
   }
 
-  private async iterate(callbacks?: SCFCallbacks): Promise<number> {
+  /** Integrals and the initial guess */
+  private async prepare(callbacks?: SCFCallbacks): Promise<void> {
     if (callbacks?.eriBackend) this.eriBackend = callbacks.eriBackend;
-    const accelMethod = callbacks?.scfAccelMethod ?? 'diis';
-    this.scfAccelerator = createAccelerator(accelMethod, callbacks?.scfAccelParams);
 
     callbacks?.onPhase?.('integrals', 'start');
 
@@ -538,9 +629,10 @@ export abstract class HF {
     callbacks?.onProgress?.('Computing transformation matrix...');
     this.computeTransformMatrix();
 
-    if (this.initialDensityGuess) {
+    const density = this.initialDensityGuess ?? (this.startsFromAtoms ? this.atomicDensity?.() : undefined);
+    if (density) {
       callbacks?.onProgress?.('Setting SAD initial density...');
-      this.setInitialDensity(this.initialDensityGuess);
+      this.setInitialDensity(density);
       await this.computeFockMatrix();
     } else if (this.initialGuessType === 'gwh') {
       callbacks?.onProgress?.('Computing GWH initial Fock matrix...');
@@ -551,8 +643,11 @@ export abstract class HF {
     }
 
     callbacks?.onPhase?.('integrals', 'done');
-    callbacks?.onPhase?.('scf', 'start');
+  }
 
+  /** The SCF iterations, from the Fock matrices of the starting point */
+  private async runSCF(callbacks?: SCFCallbacks): Promise<{ energy: number; converged: boolean; iterations: number }> {
+    this.scfAccelerator = createAccelerator(callbacks?.scfAccelMethod ?? 'diis', callbacks?.scfAccelParams);
     let prevEnergy = 0;
     let prevDensities: Matrix[] | null = null;
     let quietIters = 0; // consecutive iterations with a stationary energy
@@ -599,21 +694,15 @@ export abstract class HF {
         this.scfAccelerator.reset(this.spinDensities() !== null);
         quietIters = 0;
       } else if (stationary) {
-        const next = await this.afterConvergence(callbacks);
-        if (!next) {
+        if (!await this.afterConvergence(callbacks)) {
           callbacks?.onProgress?.(`Converged after ${iter + 1} iterations`);
-          callbacks?.onPhase?.('scf', 'done');
-          return totalEnergy;
+          return { energy: totalEnergy, converged: true, iterations: iter + 1 };
         }
         // The accelerator's history leads back to the point just left
         this.scfAccelerator.reset(true);
         prevDensities = null;
         quietIters = 0;
         iterLimit = iter + 1 + this.maxIter;
-        if (next === 'restart') {
-          prevEnergy = 0;
-          continue;
-        }
         energy = this.getTotalEnergy() - this.nuclearRepulsionEnergy;
       }
 
@@ -634,8 +723,7 @@ export abstract class HF {
     }
 
     callbacks?.onProgress?.(`Warning: SCF did not converge in ${iterLimit} iterations`);
-    callbacks?.onPhase?.('scf', 'done');
-    return this.getTotalEnergy();
+    return { energy: this.getTotalEnergy(), converged: false, iterations: iterLimit };
   }
 }
 

@@ -46,6 +46,8 @@ export interface StabilityResult {
   eigenvalue: number;
   vector: Float64Array;
   converged: boolean;
+  /** The rotation each element of the vector belongs to (RHF, ROHF) */
+  pairs?: OrbitalPair[];
 }
 
 /** Columns [from, to) of A */
@@ -121,9 +123,12 @@ export type OrbitalPair = [number, number];
  * With K the rotation, D_s the occupations and F_s the Fock matrices over the orbitals,
  *   E(K) = E + ½ Σ_s tr(F_s [K,[K,D_s]]) + ½ Σ_s tr(V_s [K,D_s]).
  * A single spin is not stationary in ROHF, so the first term needs all blocks of F_s.
+ *
+ * Null also if no pair of orbitals is closer than stableGap in energy.
  */
 export async function lowestRestrictedStability(
-  p: Omit<StabilityProblem, 'coeff'> & { coeff: Matrix },
+  p: Omit<StabilityProblem, 'coeff' | 'response'> & { coeff: Matrix; response: () => ResponseBuilder },
+  stableGap = Infinity,
 ): Promise<StabilityResult | null> {
   const n = p.numMO;
   const C = columns(p.coeff, 0, n);
@@ -139,18 +144,24 @@ export async function lowestRestrictedStability(
 
   // ε_a − ε_i, averaged over the spins as the rest: a doubly occupied orbital then
   // counts as in the UHF Hessian
+  let smallestGap = Infinity;
   const diag = new Float64Array(pairs.map(([a, i]) => {
     let d = 0;
     F.forEach((f, s) => {
-      if (i < p.nocc[s] && a >= p.nocc[s]) d += 0.5 * (f.data[a * n + a] - f.data[i * n + i]);
+      if (i >= p.nocc[s] || a < p.nocc[s]) return;
+      const gap = f.data[a * n + a] - f.data[i * n + i];
+      smallestGap = Math.min(smallestGap, gap);
+      d += 0.5 * gap;
     });
     return d;
   }));
+  if (smallestGap > stableGap) return null;
+  const response = p.response();
 
   const applyHessian = (x: Float64Array): Float64Array => {
     const K = generator(pairs, x, n, 1);
     const Y = p.nocc.map(no => matmul(C, columns(K, 0, no))) as [Matrix, Matrix];
-    const V = p.response(Y).map(v => matmul(matmulAtB(C, v), C));
+    const V = response(Y).map(v => matmul(matmulAtB(C, v), C));
     const sigma = new Float64Array(pairs.length);
     F.forEach((f, s) => {
       const no = p.nocc[s];
@@ -172,7 +183,7 @@ export async function lowestRestrictedStability(
     return sigma;
   };
 
-  return lowestEigenvalue(diag, applyHessian);
+  return { ...await lowestEigenvalue(diag, applyHessian), pairs };
 }
 
 /** Lowest eigenvalue of a symmetric operator by Davidson */
@@ -318,6 +329,16 @@ export function rotateOrbitals(C: Matrix, K: Matrix): Matrix {
   const R = C.clone();
   for (let r = 0; r < C.rows; r++) {
     for (let j = 0; j < numMO; j++) R.data[r * C.cols + j] = rotated.data[r * numMO + j];
+  }
+  return R;
+}
+
+/** A with columns i and j exchanged */
+export function swapColumns(A: Matrix, i: number, j: number): Matrix {
+  const R = A.clone();
+  for (let r = 0; r < A.rows; r++) {
+    R.set(r, i, A.get(r, j));
+    R.set(r, j, A.get(r, i));
   }
   return R;
 }

@@ -404,7 +404,7 @@ export class UHF extends HF {
    * real orbital rotations, and step down from it if it is a saddle point. The SCF then goes
    * on from the orbitals, density, Fock matrices and energy left here.
    */
-  protected async afterConvergence(callbacks?: SCFCallbacks): Promise<false | 'continue'> {
+  protected async afterConvergence(callbacks?: SCFCallbacks): Promise<boolean> {
     const label = this.label;
     if (this._xcFunctional?.type === 'meta-GGA') {
       callbacks?.onProgress?.(`${label} stability: not analysed (no response of meta-GGA functionals)`);
@@ -470,7 +470,7 @@ export class UHF extends HF {
       `${label} stability: orbitals rotated by ${bestTheta} along the unstable direction ` +
       `(round ${this.stabilityRounds}), E = ${bestEnergy.toFixed(10)}; SCF continues`,
     );
-    return 'continue';
+    return true;
   }
 
   private analyseStability() {

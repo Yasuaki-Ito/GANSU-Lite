@@ -19,7 +19,6 @@ import { computeTDDFT } from './tddft';
 import { computeRHFGradient } from './gradient';
 import { computeADC2 } from './adc2';
 import { computeHessianAuto, type HessianResult } from './hessian';
-import { computeSOADDensity } from './initialGuess';
 import { writeMolden } from './moldenWriter';
 import { Matrix } from '../linalg/matrix';
 import { RIData, defaultAuxBasis, defaultAuxBasisName } from './ri';
@@ -265,8 +264,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
 
     if (initialGuess === 'sad') {
       post({ type: 'progress', message: 'Computing SAD initial density...' });
-      const sadDensity = computeSOADDensity(mol.atoms, basisSet, mol.numBasis, mol.atomToBasisRange);
-      hf.setInitialDensityGuess(sadDensity);
+      hf.useAtomicDensityGuess();
     } else if (initialGuess === 'gwh') {
       hf.setInitialGuessType('gwh');
     }

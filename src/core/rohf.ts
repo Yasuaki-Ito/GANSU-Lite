@@ -5,13 +5,13 @@ import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { matmul, matmulAtB, matmulABt, traceProduct } from '../linalg/matmul';
 import { computeERIs } from './integrals2e';
-import type { EriBackend, SCFCallbacks } from './hf';
+import type { EriBackend } from './hf';
 import type { SCFAccelerator } from './scfAccelerator';
 import { ERIStored } from './eri';
 import { isWasmAvailable, computeFockUhfWasm } from './eriWasm';
 import type { RIData } from './ri';
 import { computeXC } from './xcIntegration';
-import { lowestRestrictedStability } from './uhfStability';
+import { lowestRestrictedStability, swapColumns } from './uhfStability';
 
 export class ROHF extends HF {
   protected readonly methodName = 'ROHF';
@@ -217,21 +217,24 @@ export class ROHF extends HF {
 
   // ── Internal stability ─────────────────────────────────────────────
 
-  protected afterConvergence(callbacks?: SCFCallbacks) {
-    return this.restartIfUnstable(() => this.analyseStability(), callbacks);
-  }
-
-  private analyseStability() {
+  protected analyseRestricted(stableGap: number) {
     const { coeff: C, fockAlpha, fockBeta, numAlphaSpins, numBetaSpins } = this;
     return lowestRestrictedStability({
       coeff: C, fock: [fockAlpha, fockBeta], nocc: [numAlphaSpins, numBetaSpins], numMO: this.numMO,
-      response: this.stabilityResponse([C, C], this.eri, this._eriK, this._riData),
-    });
+      response: () => this.stabilityResponse([C, C], this.eri, this._eriK, this._riData),
+    }, stableGap);
   }
 
   protected clearOrbitals() {
     this.coeffOrth = undefined!;
     this.coeff = undefined!;
+    this.scfIter = 0;
+    this.descent = undefined;
+  }
+
+  protected swapOrbitals(i: number, a: number) {
+    this.coeff = swapColumns(this.coeff, i, a);
+    this.coeffOrth = swapColumns(this.coeffOrth!, i, a);
     this.scfIter = 0;
     this.descent = undefined;
   }
