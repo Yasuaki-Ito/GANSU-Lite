@@ -677,15 +677,12 @@ function sqrtPiErf(x: number): number {
   return 2 * Math.exp(-x * x) * sum;
 }
 
-/** Iikura-Tsuneda-Yanai-Hirao (2001) short-range LDA exchange attenuation factor
- *  F^SR(a), the fraction of LDA exchange in the SHORT-range region, and dF/dρ.
- *    F = 1 - (8/3) a [√π·erf(1/(2a)) + (2a - 4a³) exp(-1/(4a²)) - 3a + 4a³]
- *    a = ω / (2 k_F),   k_F = (3π²ρ)^(1/3) */
-function lsdaSRfactor(rho: number, omega: number): { F: number; dF: number } {
-  const kF = Math.pow(3 * Math.PI * Math.PI * rho, 1 / 3);
-  const a = omega / (2 * kF);
+/** Short-range attenuation of LDA exchange: F(a), the fraction that remains with the
+ *  erfc(ωr)/r operator, and a·dF/da.
+ *    F = 1 - (8/3) a [√π·erf(1/(2a)) + (2a - 4a³) exp(-1/(4a²)) - 3a + 4a³],  a = ω / (2 k_σ) */
+function srAttenuation(a: number): { F: number; aDeriv: number } {
   const u = 1 / (2 * a);
-  let F: number, aDeriv: number; // aDeriv = a · dF/da
+  let F: number, aDeriv: number;
   if (u < 1) {
     // Low density: the closed form cancels badly, so expand in u² (leading term u²/9)
     F = 0; aDeriv = 0;
@@ -704,52 +701,44 @@ function lsdaSRfactor(rho: number, omega: number): { F: number; dF: number } {
     F = 1 - (8 / 3) * a * (spErf + (2 * a - 4 * a3) * e - 3 * a + 4 * a3);
     aDeriv = -(8 / 3) * a * (spErf + (2 * a - 16 * a3) * e - 6 * a + 16 * a3);
   }
-  return { F, dF: -aDeriv / (3 * rho) }; // a ∝ ρ^(-1/3)
+  return { F, aDeriv };
 }
 
-/** Attenuate an exchange functional: ε → F^SR(ρ)·ε, with the potentials as the exact
- *  derivatives of ρ·F·ε (F depends on the density, so dF/dρ contributes).
- *  The total density is used in F for both spins (simplification). */
-function attenuateSR(full: XCOutput, rho: number, omega: number): XCOutput {
-  if (rho < 1e-20 || omega <= 0) return full;
-  const { F, dF } = lsdaSRfactor(rho, omega);
-  const v = rho * full.exc * dF;
+/** Spin densities below this do not contribute to the range-separated functionals. */
+const RSH_RHO_MIN = 1e-14;
+
+/** One spin's exchange: energy per volume and derivatives. */
+interface SpinTerm { e: number; vrho: number; vgamma: number }
+const ZERO_TERM: SpinTerm = { e: 0, vrho: 0, vgamma: 0 };
+
+/** Spin-polarised LDA exchange of one spin, -(3/2)(3/(4π))^(1/3) ρσ^(4/3). */
+const CX_SPIN = 1.5 * Math.cbrt(3 / (4 * Math.PI));
+
+/** B88 exchange of one spin with the erfc(ωr)/r operator weighted by srWeight, plus
+ *  fullWeight times the ordinary B88 exchange.
+ *  Range separation of a GGA after Iikura, Tsuneda, Yanai, Hirao, JCP 115, 3540 (2001):
+ *  with e = -½ K_σ ρσ^(4/3), the wave vector in F(a) is k_σ = (9π/K_σ)^(1/2) ρσ^(1/3). */
+function rangeSeparatedB88(
+  rho: number, gamma: number, omega: number, fullWeight: number, srWeight: number,
+): SpinTerm {
+  if (rho < RSH_RHO_MIN) return ZERO_TERM;
+  const corr = b88Correction(rho, gamma);
+  const r13 = Math.cbrt(rho);
+  const e = -CX_SPIN * rho * r13 + corr.e;
+  const vrho = -(4 / 3) * CX_SPIN * r13 + corr.vrho;
+  const K = -2 * e / (rho * r13);
+  const { F, aDeriv } = srAttenuation(omega / (2 * r13) * Math.sqrt(K / (9 * Math.PI)));
+  // d ln a/dρ = vρ/(2e) - 1/ρ,  d ln a/dγ = vγ/(2e)
   return {
-    exc: full.exc * F,
-    vrhoA: full.vrhoA * F + v,
-    vrhoB: full.vrhoB * F + v,
-    vgammaAA: (full.vgammaAA ?? 0) * F,
-    vgammaBB: (full.vgammaBB ?? 0) * F,
+    e: (fullWeight + srWeight * F) * e,
+    vrho: (fullWeight + srWeight * F) * vrho + srWeight * aDeriv * (vrho / 2 - e / rho),
+    vgamma: (fullWeight + srWeight * (F + aDeriv / 2)) * corr.vgamma,
   };
 }
 
-/** Short-range Slater exchange (per-electron). */
-function slaterExchangeSR(rhoA: number, rhoB: number, omega: number): XCOutput {
-  return attenuateSR(slaterExchange(rhoA, rhoB), rhoA + rhoB, omega);
-}
-
-/** Short-range B88 GGA exchange (lite implementation).
- *  Applies the LDA SR attenuation factor F^SR_LDA(ρ, ω) uniformly to the full B88
- *  exchange (energy density, with consistent derivatives). This is the "lite" approach
- *  used in several simplified RSH implementations — it captures the main range
- *  separation effect on the GGA correction without requiring the full
- *  Henderson-Janesko-Scuseria / Akinaga-Ten-no s-dependent attenuation.
- *
- *  Strictly speaking the SR factor depends on both ρ and the reduced gradient
- *  s = |∇ρ|/(2 k_F ρ); using only F^SR_LDA underestimates SR attenuation in
- *  high-gradient regions (atomic cores, density tails). Adequate for pedagogical
- *  use in the textbook RSH chapter.
- */
-function b88ExchangeSR(
-  rhoA: number, rhoB: number, gammaAA: number, gammaBB: number, omega: number,
-): XCOutput {
-  return attenuateSR(b88Exchange(rhoA, rhoB, gammaAA, gammaBB), rhoA + rhoB, omega);
-}
-
-/** CAM-B3LYP (Yanai-Tew-Handy 2004): α=0.19, β=0.46, ω=0.33.
- *  Implementation: HF range-split correctly + SR-LDA attenuation of LDA exchange
- *  + SR-B88-lite (LDA SR factor applied uniformly to B88 GGA correction).
- *  DFT-exchange weights chosen so that HF + DFT operator weights sum to 1 across all r. */
+/** CAM-B3LYP: Yanai, Tew, Handy, Chem. Phys. Lett. 393, 51 (2004). α=0.19, β=0.46, ω=0.33.
+ *  Exchange: B88 weighted by 1 - α - β·erf(ωr) = (1-α-β) + β·erfc(ωr), HF exchange by the rest.
+ *  Correlation: 0.19 VWN5 + 0.81 LYP. */
 function makeCAMB3LYP(): XCFunctional {
   const ALPHA = 0.19, BETA = 0.46, OMEGA = 0.33;
   return {
@@ -758,102 +747,128 @@ function makeCAMB3LYP(): XCFunctional {
     exactExchangeFraction: ALPHA,
     rangeSeparation: { alpha: ALPHA, beta: BETA, omega: OMEGA },
     evaluate(inp: XCInput): XCOutput {
-      const ax = 0.72, ac = 0.81;
+      const rho = inp.rhoA + inp.rhoB;
+      if (rho < 1e-20) return { exc: 0, vrhoA: 0, vrhoB: 0, vgammaAA: 0, vgammaBB: 0, vgammaAB: 0 };
+      const ac = 0.81;
       const gAA = inp.gammaAA ?? 0, gBB = inp.gammaBB ?? 0, gAB = inp.gammaAB ?? 0;
-      // Apply the same range separation to BOTH Slater (LDA exchange) and B88 GGA.
-      // Total DFT exchange = (1-α) · X^SR + (1-α-β) · X^LR
-      //                    = X^full · (1-α-β) + X^SR · β
-      const slaterFull = slaterExchange(inp.rhoA, inp.rhoB);
-      const slaterSR = slaterExchangeSR(inp.rhoA, inp.rhoB, OMEGA);
-      const wSR = (1 - ALPHA);
-      const wFullMinusSR = (1 - ALPHA - BETA);
-      const slaterTotal_exc = wSR * slaterSR.exc + wFullMinusSR * (slaterFull.exc - slaterSR.exc);
-      const slaterTotal_vrhoA = wSR * slaterSR.vrhoA + wFullMinusSR * (slaterFull.vrhoA - slaterSR.vrhoA);
-      const slaterTotal_vrhoB = wSR * slaterSR.vrhoB + wFullMinusSR * (slaterFull.vrhoB - slaterSR.vrhoB);
-
-      // SR-B88: same range-separation treatment as Slater.
-      const b88Full = b88Exchange(inp.rhoA, inp.rhoB, gAA, gBB);
-      const b88SR = b88ExchangeSR(inp.rhoA, inp.rhoB, gAA, gBB, OMEGA);
-      const b88corrFull_exc = b88Full.exc - slaterFull.exc;
-      const b88corrSR_exc = b88SR.exc - slaterSR.exc;
-      const b88corrFull_vrhoA = b88Full.vrhoA - slaterFull.vrhoA;
-      const b88corrSR_vrhoA = b88SR.vrhoA - slaterSR.vrhoA;
-      const b88corrFull_vrhoB = b88Full.vrhoB - slaterFull.vrhoB;
-      const b88corrSR_vrhoB = b88SR.vrhoB - slaterSR.vrhoB;
-      const b88corrFull_vgAA = (b88Full.vgammaAA ?? 0);
-      const b88corrSR_vgAA = (b88SR.vgammaAA ?? 0);  // slater has no γ derivative
-      const b88corrFull_vgBB = (b88Full.vgammaBB ?? 0);
-      const b88corrSR_vgBB = (b88SR.vgammaBB ?? 0);
-      const b88corrTotal_exc = wSR * b88corrSR_exc + wFullMinusSR * (b88corrFull_exc - b88corrSR_exc);
-      const b88corrTotal_vrhoA = wSR * b88corrSR_vrhoA + wFullMinusSR * (b88corrFull_vrhoA - b88corrSR_vrhoA);
-      const b88corrTotal_vrhoB = wSR * b88corrSR_vrhoB + wFullMinusSR * (b88corrFull_vrhoB - b88corrSR_vrhoB);
-      const b88corrTotal_vgAA = wSR * b88corrSR_vgAA + wFullMinusSR * (b88corrFull_vgAA - b88corrSR_vgAA);
-      const b88corrTotal_vgBB = wSR * b88corrSR_vgBB + wFullMinusSR * (b88corrFull_vgBB - b88corrSR_vgBB);
-
+      const xA = rangeSeparatedB88(inp.rhoA, gAA, OMEGA, 1 - ALPHA - BETA, BETA);
+      const xB = rangeSeparatedB88(inp.rhoB, gBB, OMEGA, 1 - ALPHA - BETA, BETA);
       const vwn = vwn5Correlation(inp.rhoA, inp.rhoB);
       const lyp = lypCorrelation(inp.rhoA, inp.rhoB, gAA, gBB, gAB);
-
       return {
-        exc: slaterTotal_exc + ax * b88corrTotal_exc + (1 - ac) * vwn.exc + ac * lyp.exc,
-        vrhoA: slaterTotal_vrhoA + ax * b88corrTotal_vrhoA + (1 - ac) * vwn.vrhoA + ac * lyp.vrhoA,
-        vrhoB: slaterTotal_vrhoB + ax * b88corrTotal_vrhoB + (1 - ac) * vwn.vrhoB + ac * lyp.vrhoB,
-        vgammaAA: ax * b88corrTotal_vgAA + ac * (lyp.vgammaAA ?? 0),
-        vgammaBB: ax * b88corrTotal_vgBB + ac * (lyp.vgammaBB ?? 0),
+        exc: (xA.e + xB.e) / rho + (1 - ac) * vwn.exc + ac * lyp.exc,
+        vrhoA: xA.vrho + (1 - ac) * vwn.vrhoA + ac * lyp.vrhoA,
+        vrhoB: xB.vrho + (1 - ac) * vwn.vrhoB + ac * lyp.vrhoB,
+        vgammaAA: xA.vgamma + ac * (lyp.vgammaAA ?? 0),
+        vgammaBB: xB.vgamma + ac * (lyp.vgammaBB ?? 0),
         vgammaAB: ac * (lyp.vgammaAB ?? 0),
       };
     },
   };
 }
 
-/** ωB97X-D (Chai-Head-Gordon 2008): α=0.157706, β=0.842294, ω=0.30.
- *  Long-range corrected (α+β=1, full HF at infinity).
- *  Implementation: SR-LDA exchange + SR-B88-lite GGA correction + LYP correlation.
- *  True ωB97X uses re-optimised ωB97 short-range exchange (different functional form). */
+/** One interpolation function G(rs) of PW92 and its derivative. */
+function pw92G(rs: number, A: number, a1: number, b1: number, b2: number, b3: number, b4: number): { g: number; dg: number } {
+  const x = Math.sqrt(rs);
+  const q = 2 * A * x * (b1 + x * (b2 + x * (b3 + x * b4)));
+  const dq = A * (b1 / x + 2 * b2 + 3 * b3 * x + 4 * b4 * rs);
+  const L = Math.log1p(1 / q);
+  const p = -2 * A * (1 + a1 * rs);
+  return { g: p * L, dg: -2 * A * a1 * L - p * dq / (q * (q + 1)) };
+}
+
+/** Perdew-Wang 1992 LDA correlation, energy per volume (constants as published). */
+function pw92Correlation(rhoA: number, rhoB: number): { e: number; vA: number; vB: number } {
+  const rho = rhoA + rhoB;
+  const rs = Math.cbrt(3 / (4 * Math.PI * rho));
+  const z = (rhoA - rhoB) / rho;
+  const c0 = pw92G(rs, 0.031091, 0.21370, 7.5957, 3.5876, 1.6382, 0.49294);
+  const c1 = pw92G(rs, 0.015545, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517);
+  const mac = pw92G(rs, 0.016887, 0.11125, 10.357, 3.6231, 0.88026, 0.49671); // -α_c
+  const FZ20 = 1.709921;
+  const p13 = Math.cbrt(1 + z), m13 = Math.cbrt(1 - z);
+  const fDen = 2 * Math.cbrt(2) - 2;
+  const f = ((1 + z) * p13 + (1 - z) * m13 - 2) / fDen;
+  const df = (4 / 3) * (p13 - m13) / fDen;
+  const z3 = z * z * z, z4 = z3 * z;
+  const wa = f * (1 - z4) / FZ20;
+  const eps = c0.g - mac.g * wa + (c1.g - c0.g) * f * z4;
+  const dRs = c0.dg - mac.dg * wa + (c1.dg - c0.dg) * f * z4;
+  const dZ = -mac.g * (df * (1 - z4) - 4 * f * z3) / FZ20 + (c1.g - c0.g) * (df * z4 + 4 * f * z3);
+  const common = eps - rs * dRs / 3;
+  return { e: rho * eps, vA: common + (1 - z) * dZ, vB: common - (1 + z) * dZ };
+}
+
+/** B97 enhancement factor Σ c_i uⁱ, u = γ s²/(1 + γ s²), and its derivative with respect to s². */
+function b97Factor(c: readonly number[], gam: number, s2: number): { g: number; dg: number } {
+  const den = 1 + gam * s2;
+  const u = gam * s2 / den;
+  let g = 0, dgdu = 0;
+  for (let i = c.length - 1; i >= 0; i--) {
+    dgdu = dgdu * u + g;
+    g = g * u + c[i];
+  }
+  return { g, dg: dgdu * gam / (den * den) };
+}
+
+/** ωB97X-D: Chai, Head-Gordon, Phys. Chem. Chem. Phys. 10, 6615 (2008). ω=0.2.
+ *  HF exchange 0.222036 at short range and 1 at long range; re-optimised B97 short-range
+ *  exchange and B97 correlation (on PW92, split into spin channels after Stoll).
+ *  The empirical dispersion term, part of the definition, is the D2 option (see dispersion.ts). */
 function makeWB97XD(): XCFunctional {
-  const ALPHA = 0.157706, BETA = 0.842294, OMEGA = 0.30;
+  const ALPHA = 0.222036, OMEGA = 0.2;
+  const C_X = [7.77964e-1, 6.61160e-1, 5.74541e-1, -5.25671, 1.16386e1];
+  const C_SS = [1, -6.90539, 3.13343e1, -5.10533e1, 2.64423e1];
+  const C_AB = [1, 1.79413, -1.20477e1, 1.40847e1, -8.50809];
+
+  /** Short-range exchange and same-spin correlation of one spin */
+  const spin = (rho: number, gamma: number) => {
+    if (rho < RSH_RHO_MIN) return { ...ZERO_TERM, s2: 0, ec: 0, vc: 0 };
+    const r13 = Math.cbrt(rho);
+    const s2 = Math.max(0, gamma) / (rho * r13) ** 2;
+    const ds2dRho = -(8 / 3) * s2 / rho, ds2dGamma = 1 / (rho * r13) ** 2;
+
+    const { F, aDeriv } = srAttenuation(OMEGA / (2 * Math.cbrt(6 * Math.PI * Math.PI) * r13));
+    const ex = -CX_SPIN * rho * r13;
+    const x = b97Factor(C_X, 0.004, s2);
+
+    const pw = pw92Correlation(rho, 0);
+    const c = b97Factor(C_SS, 0.2, s2);
+    return {
+      e: ex * F * x.g + pw.e * c.g,
+      vrho: ex / rho * (4 * F - aDeriv) / 3 * x.g + pw.vA * c.g + (ex * F * x.dg + pw.e * c.dg) * ds2dRho,
+      vgamma: (ex * F * x.dg + pw.e * c.dg) * ds2dGamma,
+      s2, ec: pw.e, vc: pw.vA,
+    };
+  };
+
   return {
     name: 'ωB97X-D',
     type: 'hybrid',
     exactExchangeFraction: ALPHA,
-    rangeSeparation: { alpha: ALPHA, beta: BETA, omega: OMEGA },
+    rangeSeparation: { alpha: ALPHA, beta: 1 - ALPHA, omega: OMEGA },
     evaluate(inp: XCInput): XCOutput {
-      const gAA = inp.gammaAA ?? 0, gBB = inp.gammaBB ?? 0, gAB = inp.gammaAB ?? 0;
-      const slaterFull = slaterExchange(inp.rhoA, inp.rhoB);
-      const slaterSR = slaterExchangeSR(inp.rhoA, inp.rhoB, OMEGA);
-      const wSR = (1 - ALPHA);
-      const wFullMinusSR = (1 - ALPHA - BETA);
-      const slaterTotal_exc = wSR * slaterSR.exc + wFullMinusSR * (slaterFull.exc - slaterSR.exc);
-      const slaterTotal_vrhoA = wSR * slaterSR.vrhoA + wFullMinusSR * (slaterFull.vrhoA - slaterSR.vrhoA);
-      const slaterTotal_vrhoB = wSR * slaterSR.vrhoB + wFullMinusSR * (slaterFull.vrhoB - slaterSR.vrhoB);
-
-      // SR-B88: same range-separation treatment as Slater (with ax = 1.0 for ωB97X-D's pure GGA flavour).
-      const b88Full = b88Exchange(inp.rhoA, inp.rhoB, gAA, gBB);
-      const b88SR = b88ExchangeSR(inp.rhoA, inp.rhoB, gAA, gBB, OMEGA);
-      const b88corrFull_exc = b88Full.exc - slaterFull.exc;
-      const b88corrSR_exc = b88SR.exc - slaterSR.exc;
-      const b88corrFull_vrhoA = b88Full.vrhoA - slaterFull.vrhoA;
-      const b88corrSR_vrhoA = b88SR.vrhoA - slaterSR.vrhoA;
-      const b88corrFull_vrhoB = b88Full.vrhoB - slaterFull.vrhoB;
-      const b88corrSR_vrhoB = b88SR.vrhoB - slaterSR.vrhoB;
-      const b88corrFull_vgAA = (b88Full.vgammaAA ?? 0);
-      const b88corrSR_vgAA = (b88SR.vgammaAA ?? 0);
-      const b88corrFull_vgBB = (b88Full.vgammaBB ?? 0);
-      const b88corrSR_vgBB = (b88SR.vgammaBB ?? 0);
-      const b88corr_exc = wSR * b88corrSR_exc + wFullMinusSR * (b88corrFull_exc - b88corrSR_exc);
-      const b88corr_vrhoA = wSR * b88corrSR_vrhoA + wFullMinusSR * (b88corrFull_vrhoA - b88corrSR_vrhoA);
-      const b88corr_vrhoB = wSR * b88corrSR_vrhoB + wFullMinusSR * (b88corrFull_vrhoB - b88corrSR_vrhoB);
-      const b88corr_vgAA = wSR * b88corrSR_vgAA + wFullMinusSR * (b88corrFull_vgAA - b88corrSR_vgAA);
-      const b88corr_vgBB = wSR * b88corrSR_vgBB + wFullMinusSR * (b88corrFull_vgBB - b88corrSR_vgBB);
-
-      const lyp = lypCorrelation(inp.rhoA, inp.rhoB, gAA, gBB, gAB);
-      return {
-        exc: slaterTotal_exc + b88corr_exc + lyp.exc,
-        vrhoA: slaterTotal_vrhoA + b88corr_vrhoA + lyp.vrhoA,
-        vrhoB: slaterTotal_vrhoB + b88corr_vrhoB + lyp.vrhoB,
-        vgammaAA: b88corr_vgAA + (lyp.vgammaAA ?? 0),
-        vgammaBB: b88corr_vgBB + (lyp.vgammaBB ?? 0),
-        vgammaAB: (lyp.vgammaAB ?? 0),
+      const { rhoA, rhoB } = inp;
+      const rho = rhoA + rhoB;
+      if (rho < 1e-20) return { exc: 0, vrhoA: 0, vrhoB: 0, vgammaAA: 0, vgammaBB: 0, vgammaAB: 0 };
+      const A = spin(rhoA, inp.gammaAA ?? 0), B = spin(rhoB, inp.gammaBB ?? 0);
+      const out = {
+        exc: A.e + B.e, vrhoA: A.vrho, vrhoB: B.vrho,
+        vgammaAA: A.vgamma, vgammaBB: B.vgamma, vgammaAB: 0,
       };
+      if (rhoA >= RSH_RHO_MIN && rhoB >= RSH_RHO_MIN) {
+        // Opposite-spin correlation
+        const pw = pw92Correlation(rhoA, rhoB);
+        const e = pw.e - A.ec - B.ec;
+        const { g, dg } = b97Factor(C_AB, 0.006, (A.s2 + B.s2) / 2);
+        out.exc += e * g;
+        out.vrhoA += (pw.vA - A.vc) * g - e * dg * (4 / 3) * A.s2 / rhoA;
+        out.vrhoB += (pw.vB - B.vc) * g - e * dg * (4 / 3) * B.s2 / rhoB;
+        out.vgammaAA += e * dg / 2 * Math.pow(rhoA, -8 / 3);
+        out.vgammaBB += e * dg / 2 * Math.pow(rhoB, -8 / 3);
+      }
+      out.exc /= rho;
+      return out;
     },
   };
 }

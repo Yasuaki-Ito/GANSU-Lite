@@ -11,6 +11,10 @@
  *   R_r    = R0_A + R0_B                              (vdW radii sum)
  *
  * Parameters (Z = 1–36) below are taken from Table 1 of the original paper.
+ *
+ * ωB97X-D is defined with a D2 term of its own: the same C6 and radii, s6 = 1 and the damping
+ *   f_damp = 1 / (1 + 6 (R_AB / R_r)^-12)           (Chai, Head-Gordon 2008)
+ *
  * D2 is the simplest of the Grimme family; D3 / D3BJ improve accuracy via
  * coordination-number-dependent C6 but are not implemented here yet.
  */
@@ -71,6 +75,7 @@ const D2_S6: Record<string, number> = {
   'PBE':   0.75,
   'PBE0':  0.60,
   'TPSS':  1.00,
+  'ΩB97X-D': 1.00,  // with its own damping function (key is upper case)
   // No official D2 value for SVWN (LDA) — fall back to 1.0 default.
 };
 
@@ -148,14 +153,22 @@ export function computeD2Dispersion(
 ): D2Result {
   const key = (functional ?? '').toUpperCase();
   const s6 = D2_S6[key] ?? 1.0;
+  const isWB97XD = key === 'ΩB97X-D';
 
   const sum = sumOverPairs(atoms, (Za, Zb, C6ab, r) => {
     // R0 combination: sum of vdW radii (in Bohr for damping comparison)
     const Rr = (D2_R0_ANG[Za] + D2_R0_ANG[Zb]) * ANG_TO_BOHR;
-    const k = D2_DAMP_D / Rr;
-    const f = 1.0 / (1.0 + Math.exp(-D2_DAMP_D * (r / Rr - 1.0)));
-    const df = k * f * (1 - f);
-    const d2f = k * df * (1 - 2 * f);
+    let f: number, df: number, d2f: number;
+    if (isWB97XD) {
+      f = 1 / (1 + 6 * Math.pow(Rr / r, 12));
+      df = 12 * f * (1 - f) / r;
+      d2f = df * (12 * (1 - 2 * f) - 1) / r;
+    } else {
+      const k = D2_DAMP_D / Rr;
+      f = 1.0 / (1.0 + Math.exp(-D2_DAMP_D * (r / Rr - 1.0)));
+      df = k * f * (1 - f);
+      d2f = k * df * (1 - 2 * f);
+    }
     const c = -s6 * C6ab / Math.pow(r, 6);
     return {
       e: c * f,

@@ -27,8 +27,8 @@ import type { HF } from '../core/hf';
 export type TheoryChoice = 'HF' | FunctionalName;
 
 /** Functionals to expose in the dropdown. SVWN/BLYP/PBE = pure DFT;
- *  B3LYP/PBE0/TPSS = hybrid; CAM-B3LYP/ωB97X-D omitted (RSH-lite simplification
- *  is less interesting for the demo pages). */
+ *  B3LYP/PBE0/TPSS = hybrid; CAM-B3LYP/ωB97X-D omitted (they need a second set of
+ *  4-center integrals, too slow for the demo pages). */
 const THEORY_OPTIONS: TheoryChoice[] = ['HF', 'SVWN', 'BLYP', 'PBE', 'PBE0', 'B3LYP', 'TPSS'];
 
 const THEORY_TIPS: Record<TheoryChoice, string> = {
@@ -39,8 +39,8 @@ const THEORY_TIPS: Record<TheoryChoice, string> = {
   'PBE0': 'Hybrid GGA: 25% HF + 75% PBE exchange + PBE correlation',
   'B3LYP': 'Hybrid GGA: 20% HF + 8% Slater + 72% B88 + 19% VWN5 + 81% LYP',
   'TPSS': 'meta-GGA: τ-dependent exchange + PKZB correlation',
-  'CAM-B3LYP': 'Range-separated hybrid (RSH-lite simplification)',
-  'ωB97X-D': 'Long-range corrected hybrid (RSH-lite simplification)',
+  'CAM-B3LYP': 'Range-separated hybrid: 19% → 65% HF exchange',
+  'ωB97X-D': 'Long-range corrected hybrid: 22% → 100% HF exchange',
 };
 
 /** Display label for a theory choice. HF → "HF"; functional → "DFT/<name>". */

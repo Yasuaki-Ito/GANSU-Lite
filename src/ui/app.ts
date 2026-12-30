@@ -321,8 +321,8 @@ export function initApp(root: HTMLElement) {
             <button type="button" class="backend-btn" data-functional="PBE0">PBE0</button>
             <button type="button" class="backend-btn" data-functional="TPSS" title="TPSS meta-GGA (τ-dependent, Tao-Perdew-Staroverov-Scuseria 2003)">TPSS</button>
             <button type="button" class="backend-btn" data-functional="B3LYP">B3LYP</button>
-            <button type="button" class="backend-btn" data-functional="CAM-B3LYP" title="CAM-B3LYP range-separated hybrid (α=0.19, β=0.46, ω=0.33). RSH-lite approximation: HF range-split, B3LYP DFT exchange unchanged.">CAM-B3LYP</button>
-            <button type="button" class="backend-btn" data-functional="ωB97X-D" title="ωB97X-D long-range corrected (α+β=1, ω=0.30). Use D2 dispersion together. RSH-lite simplification.">ωB97X-D</button>
+            <button type="button" class="backend-btn" data-functional="CAM-B3LYP" title="CAM-B3LYP range-separated hybrid (HF exchange 19% at short range → 65% at long range, ω=0.33)">CAM-B3LYP</button>
+            <button type="button" class="backend-btn" data-functional="ωB97X-D" title="ωB97X-D long-range corrected hybrid (HF exchange 22% → 100%, ω=0.2). Its D2 dispersion term is part of the functional and is switched on automatically. Sensitive to the grid: use Medium or Fine.">ωB97X-D</button>
           </div>
           <label>Grid</label>
           <div class="backend-toggles" id="grid-toggles">
@@ -593,11 +593,19 @@ export function initApp(root: HTMLElement) {
     else if (purityGroup.value === 'spherical') bs.pure = true;
     return bs;
   }
-  const theoryGroup = initToggleGroup('theory-toggles', 'theory', 'hf', () => { updateTheoryUI(); updatePostHFButtons(); updateCasidaVisibility(postHFGroup.value); });
+  const theoryGroup = initToggleGroup('theory-toggles', 'theory', 'hf', () => { updateTheoryUI(); syncDispersion(); updatePostHFButtons(); updateCasidaVisibility(postHFGroup.value); });
   const methodGroup = initToggleGroup('method-toggles', 'method', 'RHF', () => updatePostHFButtons());
   const chargeGroup = initToggleGroup('charge-toggles', 'charge', '0', () => { updatePostHFButtons(); updateMultPreview(); });
   const multGroup = initToggleGroup('mult-toggles', 'mult', '1', () => { updatePostHFButtons(); updateMultPreview(); });
-  const dispersionGroup = initToggleGroup('dispersion-toggles', 'disp', 'none');
+  let autoD2 = false; // D2 was switched on by choosing ωB97X-D, not by the user
+  const dispersionGroup = initToggleGroup('dispersion-toggles', 'disp', 'none', () => { autoD2 = false; });
+  /** ωB97X-D is defined with its D2 term: select it with the functional, and undo that afterwards. */
+  function syncDispersion() {
+    const click = (v: string) => root.querySelector<HTMLButtonElement>(`#dispersion-toggles [data-disp="${v}"]`)!.click();
+    const isWB97XD = theoryGroup.value === 'dft' && functionalGroup.value === 'ωB97X-D';
+    if (isWB97XD && dispersionGroup.value === 'none') { click('d2'); autoD2 = true; }
+    else if (!isWB97XD && autoD2) click('none');
+  }
   const auxBasisRow = root.querySelector<HTMLDivElement>('#aux-basis-row')!;
   const auxBasisContainer = root.querySelector<HTMLDivElement>('#aux-basis-toggles')!;
   let auxBasisValue = 'auto';
@@ -662,7 +670,7 @@ export function initApp(root: HTMLElement) {
     cisOptionsDiv.style.display = (val === 'cis' || val === 'adc2') ? '' : 'none';
     updateCasidaVisibility(val);
   });
-  const functionalGroup = initToggleGroup('functional-toggles', 'functional', 'SVWN');
+  const functionalGroup = initToggleGroup('functional-toggles', 'functional', 'SVWN', syncDispersion);
   const gridGroup = initToggleGroup('grid-toggles', 'grid', 'medium');
 
   const functionalRow = root.querySelector<HTMLDivElement>('#functional-row')!;

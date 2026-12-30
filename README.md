@@ -16,7 +16,7 @@ No server, no upload, no install — all computations run locally in JavaScript 
   - GGA: BLYP, PBE
   - meta-GGA: TPSS (full PKZB correlation)
   - Hybrid: B3LYP, PBE0
-  - Range-separated hybrid: CAM-B3LYP, ωB97X-D (RSH-lite, SR-LDA + SR-B88-lite)
+  - Range-separated hybrid: CAM-B3LYP, ωB97X-D (with its own D2 damping)
 - **Dispersion:** Grimme D2, D3(BJ)-lite (Becke-Johnson rational damping with C8 term)
 - **Post-HF:** MP2, MP3, CCSD (R / U / RO variants)
 - **Excited states:** CIS, ADC(2), TDDFT-TDA, Full Casida (B-coupled RPA)
@@ -62,7 +62,10 @@ PySCF cross-check (grid level 5, 17 cases):
 | SVWN, BLYP, B3LYP | < 0.05 mH | < 0.12 eV |
 | PBE, PBE0 | 0.2–2.6 mH | < 0.04 eV |
 | TPSS (full PKZB) | 1–10 mH | < 0.04 eV |
-| CAM-B3LYP, ωB97X-D (RSH-lite) | 80–135 mH | 0.6–1.0 eV (expected from simplification) |
+| CAM-B3LYP, ωB97X-D (without the dispersion term) | < 0.05 mH | < 0.02 eV |
+
+ωB97X-D is more sensitive to the integration grid than the others (HCl/STO-3G: 0.5 mH off with the
+medium grid, 0.05 mH with the fine one); avoid the coarse grid for its forces and frequencies.
 
 The PBE correlation is built on VWN5 as its local part, where the original PBE uses PW92;
 this is the likely source of the PBE-family offset.

@@ -240,7 +240,7 @@
       "homo": -0.2143146393054397,
       "lumo": 0.42499920732348906,
       "homo_lumo_gap_eV": 17.39662480615843,
-      "notes": "rsh-lite (SR-B88 simplified)"
+      "notes": ""
     },
     {
       "label": "H2O/sto-3g \u03c9B97X-D",
@@ -249,13 +249,13 @@
       "charge": 0,
       "multiplicity": 1,
       "functional": "\u03c9B97X-D",
-      "pyscf_xc": "wB97X",
+      "pyscf_xc": "HYB_GGA_XC_WB97X_D",
       "grid_level": 5,
-      "dft_energy": -75.30690707392986,
-      "homo": -0.25423777495503225,
-      "lumo": 0.4710017598441564,
-      "homo_lumo_gap_eV": 19.734783077234642,
-      "notes": "rsh-lite (SR-B88 simplified, no -D part)"
+      "dft_energy": -75.30672894264016,
+      "homo": -0.2343508541492608,
+      "lumo": 0.44668249679711874,
+      "homo_lumo_gap_eV": 18.53186155900143,
+      "notes": "without the dispersion term"
     }
   ]
 }

@@ -1055,13 +1055,9 @@ interface DFTRefData {
  *  R(H), and TPSS V_xc-clamp fixes (2026-05-15):
  *  - LDA/GGA/Hybrid (all molecules): < 0.2 mH (matches PySCF to grid noise)
  *  - TPSS:                            ~17–60 mH (FD V_xc artifacts; see V_xc clamp note)
- *  - CAM-B3LYP, ωB97X-D (RSH-lite):  ~80–150 mH (simplified SR-B88, expected) */
+ *  - CAM-B3LYP, ωB97X-D:             < 0.1 mH */
 function dftRefTolerances(functional: string, notes: string, _molecule: string): { tolEnergy: number; tolHomo: number } {
   const f = functional.toUpperCase();
-  // RSH-lite simplification — known accuracy gap vs reference
-  if (f === 'CAM-B3LYP' || f === 'ΩB97X-D' || f === 'WB97X-D' || /rsh-lite/i.test(notes)) {
-    return { tolEnergy: 0.2, tolHomo: 1.5 };
-  }
   // TPSS V_xc clamp + PKZB form vs PySCF/LibXC TPSS
   if (f === 'TPSS' || /tpss/i.test(notes)) {
     return { tolEnergy: 0.1, tolHomo: 0.5 };
