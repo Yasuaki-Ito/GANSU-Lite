@@ -38,7 +38,7 @@ const THEORY_TIPS: Record<TheoryChoice, string> = {
   'PBE': 'GGA: Perdew-Burke-Ernzerhof exchange-correlation',
   'PBE0': 'Hybrid GGA: 25% HF + 75% PBE exchange + PBE correlation',
   'B3LYP': 'Hybrid GGA: 20% HF + 8% Slater + 72% B88 + 19% VWN5 + 81% LYP',
-  'TPSS': 'meta-GGA: τ-dependent exchange + PKZB correlation',
+  'TPSS': 'meta-GGA: τ-dependent exchange + TPSS correlation',
   'CAM-B3LYP': 'Range-separated hybrid: 19% → 65% HF exchange',
   'ωB97X-D': 'Long-range corrected hybrid: 22% → 100% HF exchange',
 };

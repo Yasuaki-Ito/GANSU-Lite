@@ -150,6 +150,41 @@ function vwn5Correlation(rhoA: number, rhoB: number): XCOutput {
   return { exc, vrhoA: rho > 1e-20 ? vrhoA : 0, vrhoB: rho > 1e-20 ? vrhoB : 0 };
 }
 
+// ── LDA: PW92 correlation ──
+/** One interpolation function G(rs) of PW92 and its derivative. */
+function pw92G(rs: number, A: number, a1: number, b1: number, b2: number, b3: number, b4: number): { g: number; dg: number } {
+  const x = Math.sqrt(rs);
+  const q = 2 * A * x * (b1 + x * (b2 + x * (b3 + x * b4)));
+  const dq = A * (b1 / x + 2 * b2 + 3 * b3 * x + 4 * b4 * rs);
+  const L = Math.log1p(1 / q);
+  const p = -2 * A * (1 + a1 * rs);
+  return { g: p * L, dg: -2 * A * a1 * L - p * dq / (q * (q + 1)) };
+}
+
+/** Perdew-Wang 1992 LDA correlation, energy per volume.
+ *  PBE and TPSS use the constants with more digits, B97-type functionals the published ones. */
+function pw92Correlation(rhoA: number, rhoB: number, moreDigits = false): { e: number; vA: number; vB: number } {
+  const rho = rhoA + rhoB;
+  if (rho < 1e-20) return { e: 0, vA: 0, vB: 0 };
+  const rs = Math.cbrt(3 / (4 * Math.PI * rho));
+  const z = (rhoA - rhoB) / rho;
+  const c0 = pw92G(rs, moreDigits ? 0.0310907 : 0.031091, 0.21370, 7.5957, 3.5876, 1.6382, 0.49294);
+  const c1 = pw92G(rs, moreDigits ? 0.01554535 : 0.015545, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517);
+  const mac = pw92G(rs, moreDigits ? 0.0168869 : 0.016887, 0.11125, 10.357, 3.6231, 0.88026, 0.49671); // -α_c
+  const FZ20 = moreDigits ? 1.709920934161365617563962776245 : 1.709921;
+  const p13 = Math.cbrt(1 + z), m13 = Math.cbrt(1 - z);
+  const fDen = 2 * Math.cbrt(2) - 2;
+  const f = ((1 + z) * p13 + (1 - z) * m13 - 2) / fDen;
+  const df = (4 / 3) * (p13 - m13) / fDen;
+  const z3 = z * z * z, z4 = z3 * z;
+  const wa = f * (1 - z4) / FZ20;
+  const eps = c0.g - mac.g * wa + (c1.g - c0.g) * f * z4;
+  const dRs = c0.dg - mac.dg * wa + (c1.dg - c0.dg) * f * z4;
+  const dZ = -mac.g * (df * (1 - z4) - 4 * f * z3) / FZ20 + (c1.g - c0.g) * (df * z4 + 4 * f * z3);
+  const common = eps - rs * dRs / 3;
+  return { e: rho * eps, vA: common + (1 - z) * dZ, vB: common - (1 + z) * dZ };
+}
+
 // ── GGA: B88 exchange ──
 // ΔE_x^σ = -β ∫ ρ_σ^(4/3) x² / (1 + 6β x arcsinh(x)) dr
 // where x = |∇ρ_σ| / ρ_σ^(4/3)
@@ -281,11 +316,12 @@ function pbeExchangeCorrection(rho: number, gamma: number): { e: number; vrho: n
 // ── PBE correlation ──
 function pbeCorrelation(rhoA: number, rhoB: number,
                         gammaAA: number, gammaBB: number, gammaAB: number): XCOutput {
-  // PBE correlation on top of VWN5: e = ρ (ε + H), H = γ φ³ ln(1 + (β/γ) T),
+  // PBE correlation on top of PW92: e = ρ (ε + H), H = γ φ³ ln(1 + (β/γ) T),
   // T = t² (1 + y) / (1 + y + y²), y = A t²
-  const vwn = vwn5Correlation(rhoA, rhoB);
   const rho = rhoA + rhoB;
-  if (rho < 1e-20) return vwn;
+  if (rho < 1e-20) return { exc: 0, vrhoA: 0, vrhoB: 0, vgammaAA: 0, vgammaBB: 0, vgammaAB: 0 };
+  const pw = pw92Correlation(rhoA, rhoB, true);
+  const eps = pw.e / rho;
 
   const beta = 0.06672455060314922;
   const gamma = 0.031090690869654895;
@@ -304,7 +340,7 @@ function pbeCorrelation(rhoA: number, rhoB: number,
 
   // PBE (1996) eq. 8: the exponent is -eps_c^unif / (gamma * phi^3). Dropping phi^3 is
   // invisible for closed shells (phi = 1) but over-binds every spin-polarised density.
-  const u = -vwn.exc / gphi3;
+  const u = -eps / gphi3;
   const em1 = Math.expm1(u) || 1e-30;
   const A = bg / em1;
   const y = A * t2;
@@ -320,13 +356,13 @@ function pbeCorrelation(rhoA: number, rhoB: number,
   const dH_dphi = 3 * H / phi - dH_dT * dT_dt2 * 2 * t2 / phi - 3 * u / phi * dH_du;
   // ρ ∂H/∂ρσ: t² ∝ ρ^(-7/3) at fixed ζ; ρ ∂ε/∂ρσ = v - ε; ρ ∂ζ/∂ρα = 1 - ζ, ρ ∂ζ/∂ρβ = -(1 + ζ)
   const common = H - dH_dT * dT_dt2 * (7 / 3) * t2;
-  const vH = (v: number, dz: number) => common - dH_du * (v - vwn.exc) / gphi3 + dH_dphi * dphi * dz;
+  const vH = (v: number, dz: number) => common - dH_du * (v - eps) / gphi3 + dH_dphi * dphi * dz;
   const vg = rho * dH_dT * dT_dt2 * t2PerGamma;
 
   return {
-    exc: vwn.exc + H,
-    vrhoA: vwn.vrhoA + vH(vwn.vrhoA, zm),
-    vrhoB: vwn.vrhoB + vH(vwn.vrhoB, -zp),
+    exc: eps + H,
+    vrhoA: pw.vA + vH(pw.vA, zm),
+    vrhoB: pw.vB + vH(pw.vB, -zp),
     vgammaAA: vg, vgammaBB: vg, vgammaAB: 2 * vg,
   };
 }
@@ -452,8 +488,8 @@ function tpssExchangeEnergyDensity(rhoSig: number, gammaSig: number, tauSig: num
   const onePz2 = 1 + z2;
   const t1 = (10 / 81 + c * z2 / (onePz2 * onePz2)) * p;
   const t2 = (146 / 2025) * qb * qb;
-  // t3: -(73/405) q̃_b · sqrt[(3/5)² z² + (1/2) p²]
-  const t3 = -(73 / 405) * qb * Math.sqrt(0.36 * z2 + 0.5 * p * p);
+  // t3: -(73/405) q̃_b · sqrt[(1/2)(3/5)² z² + (1/2) p²]
+  const t3 = -(73 / 405) * qb * Math.sqrt(0.18 * z2 + 0.5 * p * p);
   const t4 = (1 / KAPPA) * Math.pow(10 / 81, 2) * p * p;
   // t5: 2√e · (10/81) · (3/5)² · z²   (note: (3/5)² is a plain number, not (3π²)^(2/3))
   const t5 = 2 * Math.sqrt(e) * (10 / 81) * 0.36 * z2;
@@ -481,7 +517,7 @@ function tpssExchange(rhoA: number, rhoB: number,
 /** TPSS correlation (full PKZB form, Tao-Perdew-Staroverov-Scuseria 2003, Eq. 12-14).
  *
  *   ε_c^PKZB = ε_c^PBE · (1 + C(ζ, ξ)·R²)
- *            - (1 + C(ζ, ξ))·R²·Σ_σ (ρ_σ/ρ) · ε_c^PBE(ρ_σ, 0, ∇ρ_σ)
+ *            - (1 + C(ζ, ξ))·R²·Σ_σ (ρ_σ/ρ) · max[ε_c^PBE(ρ_σ, 0, ∇ρ_σ), ε_c^PBE]
  *   ε_c^TPSS = ε_c^PKZB · (1 + d · ε_c^PKZB · R³)
  *
  *   R = τ_W/τ,  τ_W = |∇ρ|²/(8ρ),  τ = τ_α + τ_β
@@ -515,12 +551,9 @@ function tpssCorrelationEnergyDensity(rhoA: number, rhoB: number,
   // Full system PBE correlation per particle
   const pbeFull = pbeCorrelation(rhoA, rhoB, gAA, gBB, gAB).exc;
 
-  // Spin-isolated PBE: each spin treated as fully spin-polarized (ρ_σ, 0)
-  // Note: PBE c gives correlation energy per particle of the spin-isolated system.
-  // The "max" in the original TPSS paper is for a different formulation;
-  // here we use the standard spin-isolated form per-spin.
-  const pbeA = rhoA > 1e-20 ? pbeCorrelation(rhoA, 0, gAA, 0, 0).exc : 0;
-  const pbeB = rhoB > 1e-20 ? pbeCorrelation(0, rhoB, 0, gBB, 0).exc : 0;
+  // PBE of each spin on its own (fully polarised), but not below that of the full system
+  const pbeA = rhoA > 1e-20 ? Math.max(pbeFull, pbeCorrelation(rhoA, 0, gAA, 0, 0).exc) : 0;
+  const pbeB = rhoB > 1e-20 ? Math.max(pbeFull, pbeCorrelation(0, rhoB, 0, gBB, 0).exc) : 0;
   const sumSig = (rhoA / rho) * pbeA + (rhoB / rho) * pbeB;
 
   // Spin polarization ζ and its reduced gradient ξ
@@ -772,38 +805,6 @@ function makeCAMB3LYP(): XCFunctional {
       };
     },
   };
-}
-
-/** One interpolation function G(rs) of PW92 and its derivative. */
-function pw92G(rs: number, A: number, a1: number, b1: number, b2: number, b3: number, b4: number): { g: number; dg: number } {
-  const x = Math.sqrt(rs);
-  const q = 2 * A * x * (b1 + x * (b2 + x * (b3 + x * b4)));
-  const dq = A * (b1 / x + 2 * b2 + 3 * b3 * x + 4 * b4 * rs);
-  const L = Math.log1p(1 / q);
-  const p = -2 * A * (1 + a1 * rs);
-  return { g: p * L, dg: -2 * A * a1 * L - p * dq / (q * (q + 1)) };
-}
-
-/** Perdew-Wang 1992 LDA correlation, energy per volume (constants as published). */
-function pw92Correlation(rhoA: number, rhoB: number): { e: number; vA: number; vB: number } {
-  const rho = rhoA + rhoB;
-  const rs = Math.cbrt(3 / (4 * Math.PI * rho));
-  const z = (rhoA - rhoB) / rho;
-  const c0 = pw92G(rs, 0.031091, 0.21370, 7.5957, 3.5876, 1.6382, 0.49294);
-  const c1 = pw92G(rs, 0.015545, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517);
-  const mac = pw92G(rs, 0.016887, 0.11125, 10.357, 3.6231, 0.88026, 0.49671); // -α_c
-  const FZ20 = 1.709921;
-  const p13 = Math.cbrt(1 + z), m13 = Math.cbrt(1 - z);
-  const fDen = 2 * Math.cbrt(2) - 2;
-  const f = ((1 + z) * p13 + (1 - z) * m13 - 2) / fDen;
-  const df = (4 / 3) * (p13 - m13) / fDen;
-  const z3 = z * z * z, z4 = z3 * z;
-  const wa = f * (1 - z4) / FZ20;
-  const eps = c0.g - mac.g * wa + (c1.g - c0.g) * f * z4;
-  const dRs = c0.dg - mac.dg * wa + (c1.dg - c0.dg) * f * z4;
-  const dZ = -mac.g * (df * (1 - z4) - 4 * f * z3) / FZ20 + (c1.g - c0.g) * (df * z4 + 4 * f * z3);
-  const common = eps - rs * dRs / 3;
-  return { e: rho * eps, vA: common + (1 - z) * dZ, vB: common - (1 + z) * dZ };
 }
 
 /** B97 enhancement factor Σ c_i uⁱ, u = γ s²/(1 + γ s²), and its derivative with respect to s². */

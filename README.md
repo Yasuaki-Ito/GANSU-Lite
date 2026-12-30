@@ -14,7 +14,7 @@ No server, no upload, no install — all computations run locally in JavaScript 
 - **DFT functionals:**
   - LDA: SVWN
   - GGA: BLYP, PBE
-  - meta-GGA: TPSS (full PKZB correlation)
+  - meta-GGA: TPSS
   - Hybrid: B3LYP, PBE0
   - Range-separated hybrid: CAM-B3LYP, ωB97X-D (with its own D2 damping)
 - **Dispersion:** Grimme D2, D3(BJ)-lite (Becke-Johnson rational damping with C8 term)
@@ -55,27 +55,25 @@ Every page provides a **Theory selector** to switch between HF and the DFT funct
 
 ## Validation
 
-PySCF cross-check (grid level 5, 17 cases):
+PySCF cross-check (17 cases; PySCF grid level 5, GANSU-Lite medium grid):
 
 | Functional family | ΔE (vs PySCF) | ΔHOMO (vs PySCF) |
 |-------------------|--------------:|-----------------:|
-| SVWN, BLYP, B3LYP | < 0.05 mH | < 0.12 eV |
-| PBE, PBE0 | 0.2–2.6 mH | < 0.04 eV |
-| TPSS (full PKZB) | 1–10 mH | < 0.04 eV |
+| SVWN, BLYP, PBE, B3LYP, PBE0, TPSS | < 0.01 mH (LiH: 0.11 mH) | < 0.01 eV |
 | CAM-B3LYP, ωB97X-D (without the dispersion term) | < 0.05 mH | < 0.02 eV |
 
 ωB97X-D is more sensitive to the integration grid than the others (HCl/STO-3G: 0.5 mH off with the
 medium grid, 0.05 mH with the fine one); avoid the coarse grid for its forces and frequencies.
 
-The PBE correlation is built on VWN5 as its local part, where the original PBE uses PW92;
-this is the likely source of the PBE-family offset.
+PBE, PBE0 and TPSS follow the published definitions (PW92 local correlation) and agree with libxc to
+machine precision point by point.
 
 TDDFT excitation energies (TDA and full Casida, singlet and triplet; lowest five states of H2O and
-H2CO/6-31G, medium grid) agree with PySCF to 0.001 eV for SVWN, BLYP, B3LYP and CAM-B3LYP, 0.007 eV for
-PBE, PBE0 and ωB97X-D, and 0.03 eV for TPSS.
+H2CO/6-31G, medium grid) agree with PySCF to about 0.001 eV for SVWN,
+BLYP, PBE, PBE0, B3LYP and CAM-B3LYP, 0.002 eV for TPSS and 0.006 eV for ωB97X-D.
 
 The PySCF reference set is closed-shell only. Spin-polarised correlation is checked
-separately against an independent implementation of the PBE (1996) and VWN5 formulas,
+separately against libxc point by point (PBE, PBE0, TPSS, CAM-B3LYP, ωB97X-D),
 and the TypeScript and WebAssembly kernels are checked against each other on
 open-shell UKS runs.
 

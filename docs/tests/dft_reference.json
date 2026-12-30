@@ -210,7 +210,7 @@
       "homo": -0.07998686441784832,
       "lumo": 0.32397723146495067,
       "homo_lumo_gap_eV": 10.992428598705196,
-      "notes": "tpss-c PKZB form"
+      "notes": ""
     },
     {
       "label": "H2/sto-3g TPSS",
@@ -225,7 +225,7 @@
       "homo": -0.3781481385983441,
       "lumo": 0.7507260726892345,
       "homo_lumo_gap_eV": 30.71824771303082,
-      "notes": "tpss-c PKZB form"
+      "notes": ""
     },
     {
       "label": "H2O/sto-3g CAM-B3LYP",

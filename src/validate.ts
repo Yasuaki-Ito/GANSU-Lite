@@ -1049,22 +1049,10 @@ interface DFTRefData {
   cases: DFTRefCase[];
 }
 
-/** Pick tolerance bands based on the GANSU functional family.
- *
- *  Empirically observed differences (GANSU − PySCF) after V_c, Mura-Knowles
- *  R(H), and TPSS V_xc-clamp fixes (2026-05-15):
- *  - LDA/GGA/Hybrid (all molecules): < 0.2 mH (matches PySCF to grid noise)
- *  - TPSS:                            ~17–60 mH (FD V_xc artifacts; see V_xc clamp note)
- *  - CAM-B3LYP, ωB97X-D:             < 0.1 mH */
-function dftRefTolerances(functional: string, notes: string, _molecule: string): { tolEnergy: number; tolHomo: number } {
-  const f = functional.toUpperCase();
-  // TPSS V_xc clamp + PKZB form vs PySCF/LibXC TPSS
-  if (f === 'TPSS' || /tpss/i.test(notes)) {
-    return { tolEnergy: 0.1, tolHomo: 0.5 };
-  }
-  // LDA/GGA/standard hybrids — should match PySCF closely
-  return { tolEnergy: 5e-3, tolHomo: 0.2 };
-}
+/** Tolerances of the comparison with PySCF, in Hartree and eV.
+ *  Observed differences (GANSU medium grid − PySCF): below 0.01 mH and 0.01 eV, except
+ *  0.11 mH for LiH/B3LYP and 0.04 mH for ωB97X-D (grid). */
+const DFT_REF_TOL = { tolEnergy: 5e-4, tolHomo: 0.05 };
 
 const HA_TO_EV_LOCAL = 27.211386245988;
 
@@ -1096,7 +1084,7 @@ async function runDFTRefCheck(ref: DFTRefCase): Promise<CaseResults> {
     onProgress: (msg) => log(`  ${msg}`),
   });
 
-  const { tolEnergy, tolHomo } = dftRefTolerances(ref.functional, ref.notes, ref.molecule);
+  const { tolEnergy, tolHomo } = DFT_REF_TOL;
 
   // Energy check
   results.push(check(`E_${ref.functional}`, energy, ref.dft_energy, tolEnergy));

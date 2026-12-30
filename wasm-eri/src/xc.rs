@@ -355,13 +355,51 @@ fn pbe_exchange(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64) -> XCOutpu
     )
 }
 
+// ─── PW92 LDA correlation ───
+/// One interpolation function G(rs) and its derivative
+fn pw92_g(rs: f64, a: f64, a1: f64, b1: f64, b2: f64, b3: f64, b4: f64) -> (f64, f64) {
+    let x = rs.sqrt();
+    let q = 2.0 * a * x * (b1 + x * (b2 + x * (b3 + x * b4)));
+    let dq = a * (b1 / x + 2.0 * b2 + 3.0 * b3 * x + 4.0 * b4 * rs);
+    let l = (1.0 / q).ln_1p();
+    let p = -2.0 * a * (1.0 + a1 * rs);
+    (p * l, -2.0 * a * a1 * l - p * dq / (q * (q + 1.0)))
+}
+
+/// (energy per particle, v_a, v_b)
+fn pw92_correlation(rho_a: f64, rho_b: f64) -> (f64, f64, f64) {
+    let rho = rho_a + rho_b;
+    if rho < 1e-20 {
+        return (0.0, 0.0, 0.0);
+    }
+    let rs = (3.0 / (4.0 * PI * rho)).cbrt();
+    let z = (rho_a - rho_b) / rho;
+    let (c0, dc0) = pw92_g(rs, 0.0310907, 0.21370, 7.5957, 3.5876, 1.6382, 0.49294);
+    let (c1, dc1) = pw92_g(rs, 0.01554535, 0.20548, 14.1189, 6.1977, 3.3662, 0.62517);
+    let (mac, dmac) = pw92_g(rs, 0.0168869, 0.11125, 10.357, 3.6231, 0.88026, 0.49671); // -alpha_c
+    let fz20 = 1.709_920_934_161_365_6f64;
+    let p13 = (1.0 + z).cbrt();
+    let m13 = (1.0 - z).cbrt();
+    let f_den = 2.0 * TWO_1_3 - 2.0;
+    let f = ((1.0 + z) * p13 + (1.0 - z) * m13 - 2.0) / f_den;
+    let df = 4.0 / 3.0 * (p13 - m13) / f_den;
+    let z3 = z * z * z;
+    let z4 = z3 * z;
+    let wa = f * (1.0 - z4) / fz20;
+    let eps = c0 - mac * wa + (c1 - c0) * f * z4;
+    let d_rs = dc0 - dmac * wa + (dc1 - dc0) * f * z4;
+    let d_z = -mac * (df * (1.0 - z4) - 4.0 * f * z3) / fz20 + (c1 - c0) * (df * z4 + 4.0 * f * z3);
+    let common = eps - rs * d_rs / 3.0;
+    (eps, common + (1.0 - z) * d_z, common - (1.0 + z) * d_z)
+}
+
 // ─── PBE correlation ───
 // e = rho (eps + H), H = gamma phi^3 ln(1 + (beta/gamma) T), T = t^2 (1 + y) / (1 + y + y^2), y = A t^2
 fn pbe_correlation(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64, gamma_ab: f64) -> XCOutput {
-    let (eps, vwn_a, vwn_b) = vwn5_correlation(rho_a, rho_b);
+    let (eps, lda_a, lda_b) = pw92_correlation(rho_a, rho_b);
     let rho = rho_a + rho_b;
     if rho < 1e-20 {
-        return XCOutput { exc: eps, vrho_a: vwn_a, vrho_b: vwn_b, vgamma_aa: 0.0, vgamma_bb: 0.0, vgamma_ab: 0.0 };
+        return XCOutput { exc: eps, vrho_a: lda_a, vrho_b: lda_b, vgamma_aa: 0.0, vgamma_bb: 0.0, vgamma_ab: 0.0 };
     }
 
     let beta = 0.06672455060314922f64;
@@ -405,8 +443,8 @@ fn pbe_correlation(rho_a: f64, rho_b: f64, gamma_aa: f64, gamma_bb: f64, gamma_a
 
     XCOutput {
         exc: eps + h,
-        vrho_a: vwn_a + v_h(vwn_a, zm),
-        vrho_b: vwn_b + v_h(vwn_b, -zp),
+        vrho_a: lda_a + v_h(lda_a, zm),
+        vrho_b: lda_b + v_h(lda_b, -zp),
         vgamma_aa: vg, vgamma_bb: vg, vgamma_ab: 2.0 * vg,
     }
 }
