@@ -14,9 +14,11 @@ export function renderSpectrumChart(
   states: CISExcitedState[],
   isTriplet: boolean,
   cutsSet = false,
+  warning?: string,
 ): void {
+  const warningHTML = warning ? `<p style="color:var(--color-error);font-size:0.85rem;">${warning}</p>` : '';
   if (!states || states.length === 0) {
-    container.innerHTML = `<p style="color:var(--color-text-dim);font-size:0.85rem;">${t('spectrum.noData')}</p>`;
+    container.innerHTML = `<h2>${t('spectrum.heading')}</h2>${warningHTML}<p style="color:var(--color-text-dim);font-size:0.85rem;">${t('spectrum.noData')}</p>`;
     return;
   }
 
@@ -137,5 +139,5 @@ export function renderSpectrumChart(
   table += '</table>';
   if (cutsSet) table += `<p style="color:var(--color-text-dim);font-size:0.85rem;">${t('spectrum.cutsSet')}</p>`;
 
-  container.innerHTML = `<h2>${t('spectrum.heading')}</h2>${svg}${table}`;
+  container.innerHTML = `<h2>${t('spectrum.heading')}</h2>${warningHTML}${svg}${table}`;
 }

@@ -22,8 +22,10 @@
  * Implementation notes:
  *   - f^S and f^T are the second derivatives of the XC energy with respect to the total and
  *     the spin density, with the gradient (GGA) and τ (meta-GGA) response (see xcKernel.ts).
- *   - When A-B has negative eigenvalues (triplet instability), Casida gives imaginary ω;
- *     we report |ω| with a sign flag in the message.
+ *   - An unstable ground state gives imaginary ω. For a triplet instability A+B has a negative
+ *     eigenvalue; A-B can have one too (instability toward complex orbitals). Such solutions
+ *     are counted and left out. If A-B is not positive definite, the same reduction is done
+ *     with (A+B)^{1/2} (A-B) (A+B)^{1/2}; if neither is, TDA is used.
  */
 
 import type { ERIStored } from './eri';
@@ -46,7 +48,44 @@ export interface TDDFTResult {
   isTriplet: boolean;
   /** The last state has a degenerate partner that is not listed */
   cutsSet: boolean;
-  method?: 'TDA' | 'Casida';
+  /** Number of Casida solutions with imaginary ω (unstable ground state); not in states */
+  imaginary: number;
+  /** 'TDA' also when full Casida was asked for but has no usable solution */
+  method: 'TDA' | 'Casida';
+}
+
+/** M = U·D·U^T with √D, or null if M is not positive definite. */
+interface SymmetricRoot { U: Matrix; sqrtD: Float64Array }
+
+function symmetricRoot(M: Matrix): SymmetricRoot | null {
+  const { eigenvalues, eigenvectors } = jacobiEigen(M);
+  if (eigenvalues.some(d => d <= 1e-10)) return null;
+  return { U: eigenvectors, sqrtD: Float64Array.from(eigenvalues, d => Math.sqrt(d)) };
+}
+
+/** Solve P^{1/2}·Q·P^{1/2} q = ω² q, with P given by its root; q refers to the eigenbasis of P. */
+function solveReduced(root: SymmetricRoot, Q: Matrix): { omega2: Float64Array; vectors: Matrix } {
+  const { U, sqrtD } = root;
+  const dim = Q.rows;
+  const tmp = new Matrix(dim, dim); // Q·U
+  for (let i = 0; i < dim; i++) for (let j = 0; j < dim; j++) {
+    let s = 0;
+    for (let k = 0; k < dim; k++) s += Q.data[i * dim + k] * U.data[k * dim + j];
+    tmp.data[i * dim + j] = s;
+  }
+  const M = new Matrix(dim, dim);
+  for (let i = 0; i < dim; i++) for (let j = 0; j < dim; j++) {
+    let s = 0;
+    for (let k = 0; k < dim; k++) s += U.data[k * dim + i] * tmp.data[k * dim + j];
+    M.data[i * dim + j] = sqrtD[i] * s * sqrtD[j];
+  }
+  // Remove the asymmetry left by rounding
+  for (let i = 0; i < dim; i++) for (let j = i + 1; j < dim; j++) {
+    const v = 0.5 * (M.data[i * dim + j] + M.data[j * dim + i]);
+    M.data[i * dim + j] = v; M.data[j * dim + i] = v;
+  }
+  const { eigenvalues, eigenvectors } = jacobiEigen(M);
+  return { omega2: Float64Array.from(eigenvalues), vectors: eigenvectors };
 }
 
 /** Compute TDDFT excited states (TDA or Full Casida).
@@ -167,7 +206,8 @@ export function computeTDDFT(
   //    Hermitian reduced form M·Q = ω²·Q with M = (A-B)^{1/2}(A+B)(A-B)^{1/2}.
   let eigenvalues: Float64Array;
   let eigenvectors: Matrix;          // for TDA: cols are X; for Casida: cols are X+Y
-  let casidaImaginary: number = 0;   // count of states with ω²<0 (instability)
+  let imaginary = 0;                 // number of states with ω² < 0 (instability), left out
+  let usedTDA = !useFullCasida;
 
   if (!useFullCasida) {
     onProgress?.(`${tag}: diagonalising (${dim}×${dim})...`);
@@ -185,67 +225,43 @@ export function computeTDDFT(
       AMinusB.data[i] = A.data[i] - B.data[i];
     }
     onProgress?.(`${tag}: eigendecomposing A-B...`);
-    const { eigenvalues: dAMB, eigenvectors: U_AMB } = jacobiEigen(AMinusB);
-    // Capture instability (ω² < 0 will follow from negative eigenvalues of A-B at ground state)
-    let nNeg = 0;
-    const sqD = new Float64Array(dim);
-    for (let k = 0; k < dim; k++) {
-      if (dAMB[k] < 0) { nNeg++; sqD[k] = -Math.sqrt(-dAMB[k]); }
-      else sqD[k] = Math.sqrt(dAMB[k]);
-    }
-    casidaImaginary = nNeg;
-    onProgress?.(`${tag}: forming reduced M' = sqD·U^T·(A+B)·U·sqD ...`);
-    // tmp = (A+B) · U
-    const tmp = new Matrix(dim, dim);
-    for (let i = 0; i < dim; i++) for (let j = 0; j < dim; j++) {
-      let s = 0; for (let k = 0; k < dim; k++) s += APlusB.data[i*dim+k] * U_AMB.data[k*dim+j];
-      tmp.data[i*dim+j] = s;
-    }
-    // M'_ij = sqD_i · (Σ_k U_ki · tmp_kj) · sqD_j
-    const Mp = new Matrix(dim, dim);
-    for (let i = 0; i < dim; i++) {
-      const si = sqD[i];
-      for (let j = 0; j < dim; j++) {
-        const sj = sqD[j];
-        let s = 0; for (let k = 0; k < dim; k++) s += U_AMB.data[k*dim+i] * tmp.data[k*dim+j];
-        Mp.data[i*dim+j] = si * s * sj;
+    // One of A-B and A+B must be positive definite for a Hermitian reduced form.
+    // A-B usually is; if not, exchange the roles of the two matrices.
+    let root = symmetricRoot(AMinusB);
+    const swapped = root === null;
+    if (swapped) root = symmetricRoot(APlusB);
+
+    if (root) {
+      onProgress?.(`${tag}: diagonalising M' (${dim}×${dim})...`);
+      const { omega2, vectors } = solveReduced(root, swapped ? AMinusB : APlusB);
+      // ω² < 0: ω is imaginary, no excitation. omega2 is ascending, so these come first.
+      while (imaginary < dim && omega2[imaginary] < 0) imaginary++;
+      // Recover X+Y, normalised to <X+Y|X-Y> = 1, from q (unit norm):
+      //   A-B route: X+Y = (A-B)^{1/2} q / √ω      A+B route: X+Y = (A+B)^{-1/2} q √ω
+      // so that f = (2/3)·ω·|<X+Y, √2 μ>|² has the same form as in TDA.
+      eigenvalues = omega2.map(w2 => Math.sqrt(Math.max(0, w2)));
+      eigenvectors = new Matrix(dim, dim);
+      const { U, sqrtD } = root;
+      for (let n = imaginary; n < dim; n++) {
+        const s = Math.sqrt(eigenvalues[n]);
+        const scale = swapped ? s : (s > 1e-5 ? 1 / s : 0);
+        for (let i = 0; i < dim; i++) {
+          let v = 0;
+          for (let k = 0; k < dim; k++) {
+            v += U.data[i * dim + k] * (swapped ? 1 / sqrtD[k] : sqrtD[k]) * vectors.data[k * dim + n];
+          }
+          eigenvectors.data[i * dim + n] = v * scale;
+        }
       }
-    }
-    // Symmetrize Mp (small numerical asymmetry from finite precision)
-    for (let i = 0; i < dim; i++) for (let j = i+1; j < dim; j++) {
-      const v = 0.5 * (Mp.data[i*dim+j] + Mp.data[j*dim+i]);
-      Mp.data[i*dim+j] = v; Mp.data[j*dim+i] = v;
-    }
-
-    onProgress?.(`${tag}: diagonalising M' (${dim}×${dim})...`);
-    const { eigenvalues: omega2, eigenvectors: Qp } = jacobiEigen(Mp);
-
-    // Excitation energies: ω = sign(ω²) · sqrt(|ω²|)  (negative ω² → instability)
-    eigenvalues = new Float64Array(dim);
-    for (let n = 0; n < dim; n++) {
-      eigenvalues[n] = omega2[n] >= 0 ? Math.sqrt(omega2[n]) : -Math.sqrt(-omega2[n]);
-    }
-
-    // Recover (X+Y) eigenvectors in the original singles basis.
-    //   M·q = ω²·q with q = (A-B)^{1/2}·(X-Y) and Z·Z = 1 (Jacobi normalization).
-    //   Then  (X+Y) = (1/ω)·(A-B)^{1/2}·q.
-    //   For Casida normalization <X+Y|X-Y>=1, the proper (X+Y) is rescaled by sqrt(ω).
-    //   Storing (X+Y)·sqrt(ω) lets the oscillator strength code share the TDA formula
-    //   f = (2/3)·ω·|<vec, μ>|² (with √2 spin factor) without modification.
-    eigenvectors = new Matrix(dim, dim);
-    for (let n = 0; n < dim; n++) {
-      const w = eigenvalues[n];
-      const aw = Math.abs(w);
-      const sqrtwInv = aw > 1e-10 ? 1.0 / Math.sqrt(aw) : 0;
-      for (let i = 0; i < dim; i++) {
-        let s = 0;
-        for (let k = 0; k < dim; k++) s += U_AMB.data[i*dim+k] * sqD[k] * Qp.data[k*dim+n];
-        eigenvectors.data[i*dim+n] = s * sqrtwInv;
-      }
-    }
-
-    if (casidaImaginary > 0) {
-      onProgress?.(`${tag}: ${casidaImaginary} state(s) with imaginary ω (instability)`);
+      if (imaginary > 0) onProgress?.(`${tag}: ${imaginary} state(s) with imaginary ω left out (instability)`);
+    } else {
+      // Neither is positive definite: the ground state is unstable in both respects and the
+      // Casida equations have no usable solution. TDA stays well defined.
+      onProgress?.(`${tag}: A-B and A+B are both indefinite (instability); using TDA instead`);
+      usedTDA = true;
+      const eig = jacobiEigen(A);
+      eigenvalues = eig.eigenvalues;
+      eigenvectors = eig.eigenvectors;
     }
   }
 
@@ -274,8 +290,8 @@ export function computeTDDFT(
   }
 
   const states: CISExcitedState[] = [];
-  const actualStates = Math.min(nStates, dim);
-  for (let n = 0; n < actualStates; n++) {
+  const last = Math.min(imaginary + nStates, dim);
+  for (let n = imaginary; n < last; n++) {
     let f = 0;
     if (!isTriplet && dipX && dipY && dipZ) {
       let tdx = 0, tdy = 0, tdz = 0;
@@ -304,7 +320,7 @@ export function computeTDDFT(
 
   averageDegenerateStrengths(states);
 
-  onProgress?.(`${tag}: ${actualStates} states computed`);
-  const cutsSet = cutsDegenerateSet(states, eigenvalues[actualStates], SAME_ENERGY_GRID);
-  return { states, isTriplet, cutsSet, method: useFullCasida ? 'Casida' : 'TDA' };
+  onProgress?.(`${tag}: ${states.length} states computed`);
+  const cutsSet = cutsDegenerateSet(states, eigenvalues[last], SAME_ENERGY_GRID);
+  return { states, isTriplet, cutsSet, imaginary, method: usedTDA ? 'TDA' : 'Casida' };
 }

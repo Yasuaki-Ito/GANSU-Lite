@@ -1779,8 +1779,10 @@ export function initApp(root: HTMLElement) {
 
     // Spectrum panel (CIS excited states)
     const spectrumDiv = root.querySelector<HTMLDivElement>('#spectrum-panel')!;
-    if (result.cisStates && result.cisStates.length > 0) {
-      renderSpectrumChart(spectrumDiv, result.cisStates, result.excitedTriplet ?? false, result.cisCutsSet);
+    if (result.cisStates && (result.cisStates.length > 0 || result.cisImaginary)) {
+      const warning = result.cisUsedTDA ? t('spectrum.usedTDA')
+        : result.cisImaginary ? t('spectrum.imaginary').replace('{n}', String(result.cisImaginary)) : undefined;
+      renderSpectrumChart(spectrumDiv, result.cisStates, result.excitedTriplet ?? false, result.cisCutsSet, warning);
     } else {
       spectrumDiv.innerHTML = '';
     }

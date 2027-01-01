@@ -117,6 +117,10 @@ export interface WorkerResult {
   excitedTriplet?: boolean;
   /** The last excited state has a degenerate partner that is not listed */
   cisCutsSet?: boolean;
+  /** Full Casida: number of solutions with imaginary energy, which are not listed */
+  cisImaginary?: number;
+  /** Full Casida was asked for but has no usable solution; the states are from TDA */
+  cisUsedTDA?: boolean;
   gradient?: number[];
   frequencies?: number[];    // cm⁻¹
   irIntensities?: number[];  // km/mol
@@ -299,6 +303,8 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     let cisStates: CISExcitedState[] | undefined;
     let cisIsTriplet = false;
     let cisCutsSet = false;
+    let cisImaginary = 0;
+    let cisUsedTDA = false;
     let gradient: number[] | undefined;
     let frequencies: number[] | undefined;
     let irIntensities: number[] | undefined;
@@ -378,7 +384,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         cisIsTriplet = excitedTriplet ?? false;
         if (dftConfig && hf instanceof RHF && hf.xcFunctional && hf.grid) {
           // TDDFT-TDA path (KS reference + XC kernel + RSH-aware exchange)
-          post({ type: 'progress', message: `Computing TDDFT-TDA ${cisIsTriplet ? 'triplet' : 'singlet'} excited states (${nStates} roots)...` });
+          post({ type: 'progress', message: `Computing TDDFT-${fullCasida ? 'Casida' : 'TDA'} ${cisIsTriplet ? 'triplet' : 'singlet'} excited states (${nStates} roots)...` });
           const xcFn = hf.xcFunctional;
           const hfFrac = xcFn.exactExchangeFraction;
           const rsBeta = xcFn.rangeSeparation?.beta ?? 0;
@@ -399,7 +405,14 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           );
           cisStates = tddftResult.states;
           cisCutsSet = tddftResult.cutsSet;
-          const tag = fullCasida ? 'TDDFT-Casida' : 'TDDFT-TDA';
+          cisImaginary = tddftResult.imaginary;
+          cisUsedTDA = !!fullCasida && tddftResult.method === 'TDA';
+          const tag = `TDDFT-${tddftResult.method}`;
+          if (cisUsedTDA) {
+            post({ type: 'progress', message: 'Warning: the ground state is unstable and the full Casida equations have no usable solution. The states listed are from TDA.' });
+          } else if (cisImaginary > 0) {
+            post({ type: 'progress', message: `Warning: ${cisImaginary} excitation(s) have an imaginary energy and are not listed: the ground state is unstable. The other excitation energies may be unreliable too; try TDA (Full Casida off).` });
+          }
           post({ type: 'progress', message: `${tag}: ${cisStates.length} excited states computed` });
           post({ type: 'step', id: 'cis', status: 'done', detail: `${cisStates.length} states (${tag})` });
         } else {
@@ -778,6 +791,8 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       cisStates,
       excitedTriplet: cisIsTriplet,
       cisCutsSet,
+      cisImaginary,
+      cisUsedTDA,
       gradient,
       frequencies,
       irIntensities,
