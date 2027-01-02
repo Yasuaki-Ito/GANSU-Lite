@@ -520,9 +520,9 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
           th.G = th.E_elec + th.gibbsCorr;
           thermo = th;
         }
-        const nReal = frequencies.filter(f => f > 50).length;
-        post({ type: 'progress', message: `Hessian: ${nReal} vibrational modes computed` });
-        post({ type: 'step', id: 'hessian', status: 'done', detail: `${nReal} modes` });
+        const nVib = frequencies.filter(f => f !== 0).length;
+        post({ type: 'progress', message: `Hessian: ${nVib} vibrational modes computed` });
+        post({ type: 'step', id: 'hessian', status: 'done', detail: `${nVib} modes` });
       }
 
       // Generate Molden file

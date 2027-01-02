@@ -357,8 +357,8 @@ async function runAnalysis(): Promise<void> {
     // Vibrational analysis
     tracker.startStep('freq');
     // frequencies already computed inside computeHessianAuto
-    const nReal = hess.frequencies.filter(f => Math.abs(f) > 50).length;
-    tracker.completeStep('freq', `${nReal} modes`);
+    const nVib = hess.frequencies.filter(f => f !== 0).length;
+    tracker.completeStep('freq', `${nVib} modes`);
 
     // Thermochemistry
     tracker.startStep('thermo');
@@ -407,7 +407,7 @@ function renderResults(): void {
   let modeIdx = 1;
   for (let i = 0; i < hess.frequencies.length; i++) {
     const f = hess.frequencies[i];
-    if (Math.abs(f) < 50) continue;
+    if (f === 0) continue; // translation or rotation
     const ir = hess.intensities[i];
     const type = f < 0 ? 'imaginary' : 'real';
     html += `<tr${f < 0 ? ' style="color:var(--color-error)"' : ''}>`;
@@ -418,7 +418,7 @@ function renderResults(): void {
   // ── IR Spectrum SVG ──
   const vibFreqs: number[] = [], vibIR: number[] = [];
   for (let i = 0; i < hess.frequencies.length; i++) {
-    if (hess.frequencies[i] > 50 && hess.intensities[i] > 0.01) {
+    if (hess.frequencies[i] > 0 && hess.intensities[i] > 0.01) {
       vibFreqs.push(hess.frequencies[i]);
       vibIR.push(hess.intensities[i]);
     }

@@ -17,17 +17,32 @@ import { Matrix } from '../linalg/matrix';
 import { atomicNumberToElementName } from './constants';
 import { RIData, defaultAuxBasis } from './ri';
 
-// ── Atomic masses (amu, most abundant isotope) ───────────────────────
+// ── Atomic masses ────────────────────────────────────────────────────
 
+/** Standard atomic weights (amu, averages over the natural isotopes), H to Rn. Tc, Pm, Po, At
+ *  and Rn have no stable isotope: mass of the longest-lived one. */
 const ATOMIC_MASSES: Record<number, number> = {
   1: 1.00794, 2: 4.00260, 3: 6.941, 4: 9.01218, 5: 10.811,
   6: 12.011, 7: 14.007, 8: 15.999, 9: 18.998, 10: 20.180,
   11: 22.990, 12: 24.305, 13: 26.982, 14: 28.086, 15: 30.974,
   16: 32.065, 17: 35.453, 18: 39.948,
+  19: 39.098, 20: 40.078, 21: 44.956, 22: 47.867, 23: 50.942, 24: 51.996, 25: 54.938,
+  26: 55.845, 27: 58.933, 28: 58.693, 29: 63.546, 30: 65.38, 31: 69.723, 32: 72.630,
+  33: 74.922, 34: 78.971, 35: 79.904, 36: 83.798,
+  37: 85.468, 38: 87.62, 39: 88.906, 40: 91.224, 41: 92.906, 42: 95.95, 43: 97.907,
+  44: 101.07, 45: 102.91, 46: 106.42, 47: 107.87, 48: 112.41, 49: 114.82, 50: 118.71,
+  51: 121.76, 52: 127.60, 53: 126.90, 54: 131.29,
+  55: 132.91, 56: 137.33, 57: 138.91, 58: 140.12, 59: 140.91, 60: 144.24, 61: 144.91,
+  62: 150.36, 63: 151.96, 64: 157.25, 65: 158.93, 66: 162.50, 67: 164.93, 68: 167.26,
+  69: 168.93, 70: 173.05, 71: 174.97, 72: 178.49, 73: 180.95, 74: 183.84, 75: 186.21,
+  76: 190.23, 77: 192.22, 78: 195.08, 79: 196.97, 80: 200.59, 81: 204.38, 82: 207.2,
+  83: 208.98, 84: 208.98, 85: 209.99, 86: 222.02,
 };
 
 export function getAtomicMass(Z: number): number {
-  return ATOMIC_MASSES[Z] ?? Z * 2;
+  const mass = ATOMIC_MASSES[Z];
+  if (mass === undefined) throw new Error(`No atomic mass for Z = ${Z} (the table covers H to Rn)`);
+  return mass;
 }
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -63,7 +78,7 @@ export interface ThermoData {
 export interface HessianResult {
   hessian: Float64Array;       // 3N × 3N flat
   n3: number;                  // 3N
-  frequencies: number[];       // cm⁻¹ (sorted, negative = imaginary)
+  frequencies: number[];       // cm⁻¹ (sorted; negative = imaginary, exactly 0 = translation or rotation)
   modes: Float64Array[];       // eigenvectors in mass-weighted coords
   zpe: number;                 // zero-point energy in Hartree
   masses: number[];            // amu per atom
@@ -80,7 +95,7 @@ function irIntensities(
   const AU2_TO_KMMOL = 974.9; // (e/√amu)² → km/mol
   const n3 = 3 * masses.length;
   return frequencies.map((freq, ki) => {
-    if (Math.abs(freq) < 50) return 0;
+    if (freq === 0) return 0; // translation or rotation
     let dmu_x = 0, dmu_y = 0, dmu_z = 0;
     for (let i = 0; i < n3; i++) {
       const w = sortedEigvecs[ki * n3 + i] / Math.sqrt(masses[Math.floor(i / 3)]);
@@ -313,47 +328,77 @@ export async function computeHessianAuto(
 
 // ── Mass-weighted Hessian diagonalization ─────────────────────────────
 
+/** Center of mass, and principal moments of inertia (amu·bohr²) with their axes. */
+function principalMoments(masses: number[], coords: Float64Array): {
+  center: number[]; moments: number[]; axes: number[][]; isLinear: boolean;
+} {
+  let totalMass = 0;
+  const center = [0, 0, 0];
+  masses.forEach((m, i) => {
+    totalMass += m;
+    for (let d = 0; d < 3; d++) center[d] += m * coords[3 * i + d];
+  });
+  for (let d = 0; d < 3; d++) center[d] /= totalMass;
+
+  // Not in kg·m² (~1e-47): jacobiEigen would take every off-diagonal element for
+  // zero and leave the tensor undiagonalized
+  const I = new Float64Array(9);
+  masses.forEach((m, i) => {
+    const x = coords[3 * i] - center[0], y = coords[3 * i + 1] - center[1], z = coords[3 * i + 2] - center[2];
+    I[0] += m * (y * y + z * z); I[4] += m * (x * x + z * z); I[8] += m * (x * x + y * y);
+    I[1] -= m * x * y; I[2] -= m * x * z; I[5] -= m * y * z;
+  });
+  I[3] = I[1]; I[6] = I[2]; I[7] = I[5];
+
+  const { eigenvalues, eigenvectors: V } = jacobiEigen(I, 3);
+  const moments = Array.from(eigenvalues);
+  return {
+    center, moments,
+    axes: [0, 1, 2].map(k => [V[k], V[3 + k], V[6 + k]]),
+    // Linear if one principal moment vanishes next to the others
+    isLinear: masses.length >= 2 && Math.min(...moments) < 1e-5 * Math.max(...moments),
+  };
+}
+
 /** Build orthonormal basis for the 6 (or 5 for linear) translation/rotation
  *  modes in mass-weighted coordinates. Returns rows of the basis as Float64Arrays. */
-function buildTRBasis(coords: Float64Array | undefined, masses: number[], n3: number): Float64Array[] {
-  if (!coords) return [];
+function buildTRBasis(coords: Float64Array, masses: number[], n3: number): Float64Array[] {
   const nAt = masses.length;
-  // COM (mass-weighted)
-  let M = 0, cx = 0, cy = 0, cz = 0;
-  for (let i = 0; i < nAt; i++) { M += masses[i]; cx += masses[i] * coords[3*i]; cy += masses[i] * coords[3*i+1]; cz += masses[i] * coords[3*i+2]; }
-  cx /= M; cy /= M; cz /= M;
-  // 3 translations and 3 rotations in mass-weighted coords
-  // (mass-weighted vector v_i has component v_{3i+d} that already includes √m_i)
+  const { center, moments, axes, isLinear } = principalMoments(masses, coords);
   const raw: Float64Array[] = [];
   for (let d = 0; d < 3; d++) {
     const v = new Float64Array(n3);
     for (let i = 0; i < nAt; i++) v[3*i+d] = Math.sqrt(masses[i]);
     raw.push(v);
   }
-  for (let axis = 0; axis < 3; axis++) {
+  // Rotations about the principal axes, without the axis of a linear molecule
+  const linearAxis = isLinear ? moments.indexOf(Math.min(...moments)) : -1;
+  for (let k = 0; k < 3 && nAt > 1; k++) {
+    if (k === linearAxis) continue;
+    const [ux, uy, uz] = axes[k];
     const v = new Float64Array(n3);
     for (let i = 0; i < nAt; i++) {
       const sq = Math.sqrt(masses[i]);
-      const rx = coords[3*i] - cx, ry = coords[3*i+1] - cy, rz = coords[3*i+2] - cz;
-      if (axis === 0) { v[3*i+1] = -rz * sq; v[3*i+2] = ry * sq; }
-      else if (axis === 1) { v[3*i] = rz * sq; v[3*i+2] = -rx * sq; }
-      else { v[3*i] = -ry * sq; v[3*i+1] = rx * sq; }
+      const rx = coords[3*i] - center[0], ry = coords[3*i+1] - center[1], rz = coords[3*i+2] - center[2];
+      v[3*i]   = (uy * rz - uz * ry) * sq;
+      v[3*i+1] = (uz * rx - ux * rz) * sq;
+      v[3*i+2] = (ux * ry - uy * rx) * sq;
     }
     raw.push(v);
   }
-  // Gram-Schmidt
+  // Gram-Schmidt (they are orthogonal already, up to rounding)
   const orth: Float64Array[] = [];
-  for (const r of raw) {
-    const v = Float64Array.from(r);
+  for (const v of raw) {
     for (const b of orth) { let d = 0; for (let i = 0; i < n3; i++) d += v[i] * b[i]; for (let i = 0; i < n3; i++) v[i] -= d * b[i]; }
     let nm = 0; for (let i = 0; i < n3; i++) nm += v[i] * v[i]; nm = Math.sqrt(nm);
-    if (nm > 1e-10) { for (let i = 0; i < n3; i++) v[i] /= nm; orth.push(v); }
+    for (let i = 0; i < n3; i++) v[i] /= nm;
+    orth.push(v);
   }
   return orth;
 }
 
 function diagonalizeMassWeighted(
-  hessian: Float64Array, n3: number, masses: number[], coords?: Float64Array,
+  hessian: Float64Array, n3: number, masses: number[], coords: Float64Array,
 ): { frequencies: number[]; modes: Float64Array[]; zpe: number; sortedEigvecs: Float64Array } {
   const nAtom = masses.length;
 
@@ -407,17 +452,25 @@ function diagonalizeMassWeighted(
   // Convert: Eh/bohr² → J/m², amu → kg
   // ν(cm⁻¹) = (1/(2πc)) * sqrt(λ * Eh_to_J / (bohr_to_m² * amu_to_kg))
   const convFactor = HARTREE_TO_J / (BOHR_TO_M * BOHR_TO_M * AMU_TO_KG);
+  // The translations and rotations are the eigenvalues closest to zero, as many as were projected
+  // out. Every other mode is a vibration, however low: no cutoff in cm⁻¹ could tell them apart.
+  const isTR = new Set(Array.from({ length: n3 }, (_, i) => i)
+    .sort((a, b) => Math.abs(eigenvalues[a]) - Math.abs(eigenvalues[b]))
+    .slice(0, trBasis.length));
   const frequencies: number[] = [];
   const modes: Float64Array[] = [];
 
-  // Sort eigenvalues by absolute value
+  // Sort in ascending order
   const indices = Array.from({ length: n3 }, (_, i) => i);
-  indices.sort((a, b) => eigenvalues[a] - eigenvalues[b]);
+  const order = (i: number) => isTR.has(i) ? 0 : eigenvalues[i];
+  indices.sort((a, b) => order(a) - order(b));
 
   for (const idx of indices) {
     const lambda = eigenvalues[idx];
     let freq: number;
-    if (lambda >= 0) {
+    if (isTR.has(idx)) {
+      freq = 0;
+    } else if (lambda >= 0) {
       freq = Math.sqrt(lambda * convFactor) / (TWOPI * SPEED_OF_LIGHT);
     } else {
       freq = -Math.sqrt(-lambda * convFactor) / (TWOPI * SPEED_OF_LIGHT);
@@ -451,7 +504,7 @@ function diagonalizeMassWeighted(
   const CM_TO_HARTREE = 4.556335252767e-6;
   let zpe = 0;
   for (const f of frequencies) {
-    if (f > 10) zpe += 0.5 * f * CM_TO_HARTREE;
+    if (f > 0) zpe += 0.5 * f * CM_TO_HARTREE;
   }
 
   return { frequencies, modes, zpe, sortedEigvecs };
@@ -492,34 +545,9 @@ export function computeThermodynamics(
   const Cv_trans = 1.5 * R_GAS * CAL_PER_J; // cal/(mol·K)
 
   // ── Rotational contributions (rigid rotor) ──
-  // Compute principal moments of inertia
-  let cx = 0, cy = 0, cz = 0;
-  for (let i = 0; i < nAtom; i++) {
-    const m = masses[i];
-    cx += m * coords[3 * i]; cy += m * coords[3 * i + 1]; cz += m * coords[3 * i + 2];
-  }
-  cx /= totalMass; cy /= totalMass; cz /= totalMass;
-
-  // Inertia tensor in amu·bohr²: in kg·m² (~1e-47) jacobiEigen would take every
-  // off-diagonal element for zero and leave the tensor undiagonalized
-  const I = [0, 0, 0, 0, 0, 0, 0, 0, 0]; // 3×3
-  for (let i = 0; i < nAtom; i++) {
-    const m = masses[i];
-    const x = coords[3 * i] - cx;
-    const y = coords[3 * i + 1] - cy;
-    const z = coords[3 * i + 2] - cz;
-    I[0] += m * (y * y + z * z); I[4] += m * (x * x + z * z); I[8] += m * (x * x + y * y);
-    I[1] -= m * x * y; I[2] -= m * x * z; I[5] -= m * y * z;
-  }
-  I[3] = I[1]; I[6] = I[2]; I[7] = I[5];
-
-  // Diagonalize inertia tensor
-  const { eigenvalues: Iprinc } = jacobiEigen(new Float64Array(I), 3);
+  const { moments, isLinear } = principalMoments(masses, coords);
   // Principal moments in kg·m²
-  const [Ia, Ib, Ic] = Array.from(Iprinc, I => Math.max(I * AMU_TO_KG * BOHR_TO_M * BOHR_TO_M, 1e-50));
-
-  // Linear if one principal moment vanishes next to the others
-  const isLinear = nAtom >= 2 && Math.min(...Iprinc) < 1e-5 * Math.max(...Iprinc);
+  const [Ia, Ib, Ic] = moments.map(I => Math.max(I * AMU_TO_KG * BOHR_TO_M * BOHR_TO_M, 1e-50));
   const sigma = rotationalSymmetryNumber(masses, coords);
 
   let S_rot = 0, E_rot = 0, Cv_rot = 0;
@@ -546,7 +574,7 @@ export function computeThermodynamics(
 
   // ── Vibrational contributions (harmonic oscillator) ──
   let S_vib = 0, E_vib = 0, Cv_vib = 0, zpe_J = 0;
-  const vibFreqs = frequencies.filter(f => f > 50); // real vibrational modes only
+  const vibFreqs = frequencies.filter(f => f > 0); // vibrations with a real frequency
 
   for (const nu_cm of vibFreqs) {
     const nu_Hz = nu_cm * SPEED_OF_LIGHT; // cm⁻¹ → Hz (c in cm/s)

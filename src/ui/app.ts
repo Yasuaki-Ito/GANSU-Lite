@@ -1612,7 +1612,7 @@ export function initApp(root: HTMLElement) {
     if (result.frequencies && result.frequencies.length > 0) {
       const freqs = result.frequencies;
       const irInt = result.irIntensities ?? [];
-      const imagFreqs = freqs.filter(f => f < -50);
+      const imagFreqs = freqs.filter(f => f < 0);
       const hasIR = irInt.length > 0;
 
       // ── Frequency table with IR intensities ──
@@ -1621,7 +1621,7 @@ export function initApp(root: HTMLElement) {
       let modeIdx = 1;
       for (let fi = 0; fi < freqs.length; fi++) {
         const f = freqs[fi];
-        if (Math.abs(f) < 50) continue;
+        if (f === 0) continue; // translation or rotation
         const type = f < 0 ? 'imaginary' : 'real';
         const ir = hasIR ? irInt[fi] : 0;
         html += `<tr${f < 0 ? ' style="color:var(--color-error)"' : ''}>`;
@@ -1641,7 +1641,7 @@ export function initApp(root: HTMLElement) {
       if (hasIR) {
         const vibFreqs: number[] = [], vibIR: number[] = [];
         for (let fi = 0; fi < freqs.length; fi++) {
-          if (freqs[fi] > 50 && irInt[fi] > 0.01) { vibFreqs.push(freqs[fi]); vibIR.push(irInt[fi]); }
+          if (freqs[fi] > 0 && irInt[fi] > 0.01) { vibFreqs.push(freqs[fi]); vibIR.push(irInt[fi]); }
         }
         if (vibFreqs.length > 0) {
           const W = 460, H = 200, PAD = { l: 50, r: 15, t: 24, b: 36 };
