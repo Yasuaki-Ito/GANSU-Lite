@@ -133,9 +133,13 @@ export class Molecular {
     // Electron count
     let totalZ = 0;
     for (const atom of atoms) totalZ += atom.atomicNumber;
+    if (!Number.isInteger(charge)) throw new Error(`The charge must be an integer, not ${charge}`);
     this.numElectrons = totalZ - charge;
     if (this.numElectrons < 1) throw new Error('Number of electrons is less than 1');
 
+    if (!Number.isInteger(betaToAlpha) || betaToAlpha < 0) {
+      throw new Error(`The number of electrons moved from beta to alpha must be 0 or a positive integer, not ${betaToAlpha}`);
+    }
     this.numAlphaSpins = Math.ceil(this.numElectrons / 2) + betaToAlpha;
     this.numBetaSpins = Math.floor(this.numElectrons / 2) - betaToAlpha;
     if (this.numBetaSpins < 0) throw new Error('Number of beta-spin electrons is negative');

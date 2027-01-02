@@ -255,6 +255,11 @@ export abstract class HF {
       for (let i = 0; i < n && zero; i++) if (X.data[i * n + j] !== 0) zero = false;
       if (zero) this.nullDirections.push(j);
     }
+    // Molecular compares with the size of the basis set, before its linear dependences are removed
+    if (this.numAlphaSpins > this.numMO) {
+      throw new Error(`Only ${this.numMO} of the basis functions are linearly independent, too few for ` +
+        `${this.numAlphaSpins} electrons of one spin`);
+    }
   }
 
   /**

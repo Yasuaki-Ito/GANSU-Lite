@@ -21,6 +21,9 @@ export class ContractedGauss {
   getNormalizationFactors(): number[] {
     const shellType = shellNameToType(this.type);
     const angularMomentumList = ANGULAR_MOMENTUMS[shellType];
+    if (!angularMomentumList) {
+      throw new Error(`${this.type.toUpperCase()} shells are not supported (up to G)`);
+    }
     const factors: number[] = [];
 
     for (const am of angularMomentumList) {
