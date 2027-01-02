@@ -1,6 +1,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const ccsd_converged_wasm: () => number;
 export const compute_2e_gradient_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const compute_2e_hessian_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const compute_ccsd_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;

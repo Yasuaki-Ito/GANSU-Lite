@@ -132,6 +132,7 @@ let _wasmComputeFockUhf: ComputeFockUhfWasmFn | null = null;
 let _wasmComputeMP2: ComputeMP2WasmFn | null = null;
 let _wasmComputeMP3: ComputeMP3WasmFn | null = null;
 let _wasmComputeCCSD: ComputeCCSDWasmFn | null = null;
+let _wasmCCSDConverged: (() => number) | null = null;
 let _wasmComputeUMP2: ComputeUMP2WasmFn | null = null;
 let _wasmComputeUMP3: ComputeUMP3WasmFn | null = null;
 let _wasmComputeUCCSD: ComputeUCCSDWasmFn | null = null;
@@ -387,6 +388,7 @@ export function initWasm(baseUrl?: string): Promise<boolean> {
           const [epsPtr, epsLen] = writeF64(epsilon);
           return wasmCCSD(eriPtr, eriLen, coeffPtr, coeffLen, epsPtr, epsLen, nocc, nbasis);
         };
+        _wasmCCSDConverged = (exports.ccsd_converged_wasm as (() => number) | undefined) ?? null;
       }
 
       // UHF post-HF WASM functions
@@ -730,6 +732,11 @@ export function computeCCSDEnergyWasm(
 ): number | null {
   if (!_wasmComputeCCSD) return null;
   return _wasmComputeCCSD(eriData, coeff, epsilon, nocc, nbasis);
+}
+
+/** Whether the last computeCCSDEnergyWasm converged */
+export function ccsdConvergedWasm(): boolean {
+  return !_wasmCCSDConverged || _wasmCCSDConverged() !== 0;
 }
 
 // ---------------------------------------------------------------------------

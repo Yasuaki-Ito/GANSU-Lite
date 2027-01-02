@@ -1,6 +1,15 @@
 /* @ts-self-types="./wasm_eri.d.ts" */
 
 /**
+ * Whether the last CCSD calculation converged
+ * @returns {boolean}
+ */
+export function ccsd_converged_wasm() {
+    const ret = wasm.ccsd_converged_wasm();
+    return ret !== 0;
+}
+
+/**
  * Compute 2-electron gradient contribution.
  * shells_flat: Float64Array with 8 fields per shell (ext format with atomIndex)
  * density: n×n density matrix (row-major)

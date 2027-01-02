@@ -230,6 +230,21 @@ function showProgressModal(): void {
   modal.className = 'acc-prog-modal';
   modal.id = 'acc-progress-modal';
 
+  // The button stays while the rest is redrawn: replaced between press and release, it
+  // would get no click
+  const body = document.createElement('div');
+  body.id = 'acc-progress-body';
+  const stopBtn = document.createElement('button');
+  stopBtn.id = 'acc-prog-cancel';
+  stopBtn.className = 'acc-prog-cancel-btn';
+  stopBtn.textContent = t('acc.stop');
+  stopBtn.addEventListener('click', () => {
+    stopBtn.disabled = true;
+    stopRequested = true;
+    cancelWorker?.();
+  });
+  modal.append(body, stopBtn);
+
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
@@ -244,8 +259,8 @@ function showProgressModal(): void {
 }
 
 function renderProgressModal(): void {
-  const modal = document.getElementById('acc-progress-modal');
-  if (!modal) return;
+  const body = document.getElementById('acc-progress-body');
+  if (!body) return;
 
   const doneCount = progressMethodStates.filter(s => s === 'done' || s === 'skipped').length;
   const pct = (doneCount / ALL_METHODS.length * 100).toFixed(0);
@@ -314,20 +329,9 @@ function renderProgressModal(): void {
       </div>`;
   }
 
-  html += `</div>
-    <button id="acc-prog-cancel" class="acc-prog-cancel-btn">${t('acc.stop')}</button>`;
+  html += '</div>';
 
-  modal.innerHTML = html;
-
-  document.getElementById('acc-prog-cancel')?.addEventListener('click', () => {
-    stopRequested = true;
-    if (activeWorker) {
-      activeWorker.terminate();
-      activeWorker = null;
-    }
-    markRemaining(0);
-    finish();
-  });
+  body.innerHTML = html;
 }
 
 function setMethodState(idx: number, state: 'pending' | 'running' | 'done' | 'skipped', info?: string): void {
@@ -496,7 +500,8 @@ function render(): void {
 
 // ── Computation (Web Worker) ─────────────────────────────────────────
 
-let activeWorker: Worker | null = null;
+/** Stops the running worker; null when there is none */
+let cancelWorker: (() => void) | null = null;
 
 async function runAccuracy(): Promise<void> {
   running = true;
@@ -510,12 +515,12 @@ async function runAccuracy(): Promise<void> {
 
   try {
     const basisGBS = await loadBasisGBS(selectedBasis);
+    if (stopRequested) throw new Error('Cancelled');
 
     const worker = new Worker(
       new URL('./core/accuracyWorker.ts', import.meta.url),
       { type: 'module' },
     );
-    activeWorker = worker;
 
     worker.postMessage({
       type: 'run',
@@ -528,6 +533,7 @@ async function runAccuracy(): Promise<void> {
     } satisfies AccWorkerRequest);
 
     await new Promise<void>((resolve, reject) => {
+      cancelWorker = () => reject(new Error('Cancelled'));
       worker.onmessage = (e: MessageEvent<AccWorkerResponse>) => {
         const msg = e.data;
         switch (msg.type) {
@@ -555,26 +561,23 @@ async function runAccuracy(): Promise<void> {
             renderSummary();
             break;
           case 'done':
-            worker.terminate();
-            activeWorker = null;
             resolve();
             break;
           case 'error':
-            worker.terminate();
-            activeWorker = null;
             reject(new Error(msg.message));
             break;
         }
       };
       worker.onerror = (e) => {
-        worker.terminate();
-        activeWorker = null;
         reject(new Error(e.message || 'Worker failed'));
       };
+    }).finally(() => {
+      worker.terminate();
+      cancelWorker = null;
     });
   } catch (err) {
     if (err instanceof Error && err.message === 'Cancelled') {
-      // user cancelled
+      markRemaining(0);
     } else {
       console.error('Accuracy computation error:', err);
     }

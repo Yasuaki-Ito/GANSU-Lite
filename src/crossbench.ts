@@ -356,6 +356,7 @@ async function runOneCompareCase(c: CompareCase, base: DirectWasm | null, simd: 
     let error: string | undefined;
     try {
       for (let i = 0; i < COMPARE_RUNS; i++) {
+        if (stopCompareRequested) throw new CompareStopped();
         status(`  ${label} run ${i + 1}/${COMPARE_RUNS}…`);
         const t0 = performance.now();
         const eriData = await eriFn();
@@ -367,6 +368,7 @@ async function runOneCompareCase(c: CompareCase, base: DirectWasm | null, simd: 
         await new Promise(res => setTimeout(res, 30));
       }
     } catch (e) {
+      if (e instanceof CompareStopped) throw e;
       error = (e instanceof Error) ? e.message : String(e);
     }
     const em = eriTimes.length ? median(eriTimes) : NaN;
@@ -396,12 +398,16 @@ async function runOneCompareCase(c: CompareCase, base: DirectWasm | null, simd: 
 }
 
 let compareResults: CompareRow[] | null = null;
+let stopCompareRequested = false;
+/** Leaves the molecule being measured: half its timings would make a misleading row */
+class CompareStopped extends Error {}
 
 async function runBackendCompare(): Promise<void> {
   const btn = document.getElementById('cb-run-compare') as HTMLButtonElement | null;
   const stopBtn = document.getElementById('cb-stop-compare') as HTMLButtonElement | null;
   if (btn) btn.disabled = true;
   if (stopBtn) stopBtn.disabled = false;
+  stopCompareRequested = false;
   const status = (s: string) => { const el = document.getElementById('cb-compare-status'); if (el) el.textContent = s; };
   status('Loading WASM binaries…');
   const base = await getWasmBase();
@@ -414,12 +420,13 @@ async function runBackendCompare(): Promise<void> {
       rows.push(await runOneCompareCase(c, base, simd, status));
       renderCompareTable(rows);
     } catch (e) {
+      if (e instanceof CompareStopped) break;
       const msg = (e instanceof Error) ? e.message : String(e);
       status(`  ERROR: ${msg}`);
     }
   }
   compareResults = rows;
-  status('Done.');
+  status(stopCompareRequested ? 'Stopped.' : 'Done.');
   if (btn) btn.disabled = false;
   if (stopBtn) stopBtn.disabled = true;
 }
@@ -577,6 +584,7 @@ function render(): void {
   document.getElementById('cb-run')!.addEventListener('click', runAll);
   document.getElementById('cb-stop')!.addEventListener('click', () => { stopRequested = true; });
   document.getElementById('cb-run-compare')?.addEventListener('click', runBackendCompare);
+  document.getElementById('cb-stop-compare')?.addEventListener('click', () => { stopCompareRequested = true; });
   document.getElementById('cb-copy-compare-json')?.addEventListener('click', () => copyText(JSON.stringify(compareResults, null, 2)));
   document.getElementById('cb-download-compare-json')?.addEventListener('click', () => download('backend-comparison.json', JSON.stringify(compareResults, null, 2), 'application/json'));
   document.getElementById('cb-download-compare-csv')?.addEventListener('click', () => download('backend-comparison.csv', compareToCSV(compareResults), 'text/csv'));

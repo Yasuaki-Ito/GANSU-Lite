@@ -92,6 +92,17 @@ export function fullMOTransform(C1: Matrix, C2: Matrix, C3: Matrix, C4: Matrix,
   return moInts;
 }
 
+const MAX_ITER = 100;
+
+/** The progress message of a CCSD calculation that gave up */
+export const CCSD_NOT_CONVERGED = `CCSD: WARNING — not converged in ${MAX_ITER} iterations`;
+
+// The equations have other solutions than the ground state. In a stretched bond the MP2 start is
+// far off and the extrapolation can end in one with a positive energy. Then start again from
+// zero amplitudes, with steps of this fraction while an amplitude still changes by more than that.
+const SMALL_STEP = 0.1;
+const SMALL_STEP_UNTIL = 0.05;
+
 // ---------------------------------------------------------------------------
 // T2 indexing helper
 // ---------------------------------------------------------------------------
@@ -167,9 +178,10 @@ function ccsdSpatialLoop(
   let Ecc = energy();
   onProgress?.(`CCSD iter  0: E = ${Ecc.toFixed(12)} (MP2 initial guess)`);
 
-  const diis = new DIIS(8, 4);
-  const MAX_ITER = 100;
+  const diis = new DIIS();
+  let smallSteps = false;
   const CONV = 1e-10;
+  const AMP_CONV = 1e-7; // largest change of an amplitude
 
   for (let iter = 1; iter <= MAX_ITER; iter++) {
 
@@ -468,7 +480,15 @@ function ccsdSpatialLoop(
       ampVec[t1Size + k] = newT2[k];
       errVec[t1Size + k] = newT2[k] - t2[k];
     }
-    diis.push(ampVec, errVec);
+    const maxChange = errVec.reduce((m, e) => Math.max(m, Math.abs(e)), 0);
+    if (smallSteps && maxChange > SMALL_STEP_UNTIL) {
+      for (let k = 0; k < t1Size; k++) newT1[k] = t1[k] + SMALL_STEP * errVec[k];
+      for (let k = 0; k < t2Size; k++) newT2[k] = t2[k] + SMALL_STEP * errVec[t1Size + k];
+    } else {
+      diis.push(ampVec, errVec);
+      // H2/STO-3G has a single amplitude: three entries are already one too many
+      diis.dropDependent();
+    }
     if (diis.canExtrapolate()) {
       const extrap = diis.extrapolate();
       for (let k = 0; k < t1Size; k++) newT1[k] = extrap[k];
@@ -484,13 +504,22 @@ function ccsdSpatialLoop(
 
     onProgress?.(`CCSD iter ${iter.toString().padStart(2)}: E = ${Ecc.toFixed(12)}, ΔE = ${deltaE.toExponential(4)}`);
 
-    if (Math.abs(deltaE) < CONV) {
+    if (Math.abs(deltaE) < CONV && maxChange < AMP_CONV) {
+      if (Ecc > 1e-6) {
+        if (smallSteps) break;
+        onProgress?.('CCSD: not the ground state (positive energy), starting again with small steps');
+        smallSteps = true;
+        diis.reset();
+        t1 = new Float64Array(t1Size);
+        t2 = new Float64Array(t2Size);
+        continue;
+      }
       onProgress?.(`CCSD converged after ${iter} iterations`);
       return Ecc;
     }
   }
 
-  onProgress?.(`CCSD: WARNING — not converged in ${MAX_ITER} iterations`);
+  onProgress?.(CCSD_NOT_CONVERGED);
   return Ecc;
 }
 
@@ -563,9 +592,10 @@ function ccsdLoop(
   let Ecc = energy();
   onProgress?.(`CCSD iter  0: E = ${Ecc.toFixed(12)} (MP2 initial guess)`);
 
-  const diis = new DIIS(8, 4);
-  const MAX_ITER = 100;
+  const diis = new DIIS();
+  let smallSteps = false;
   const CONV = 1e-10;
+  const AMP_CONV = 1e-7; // largest change of an amplitude
 
   for (let iter = 1; iter <= MAX_ITER; iter++) {
     // τ̃ and τ
@@ -800,7 +830,15 @@ function ccsdLoop(
       ampVec[t1Size + k] = newT2[k];
       errVec[t1Size + k] = newT2[k] - t2[k];
     }
-    diis.push(ampVec, errVec);
+    const maxChange = errVec.reduce((m, e) => Math.max(m, Math.abs(e)), 0);
+    if (smallSteps && maxChange > SMALL_STEP_UNTIL) {
+      for (let k = 0; k < t1Size; k++) newT1[k] = t1[k] + SMALL_STEP * errVec[k];
+      for (let k = 0; k < t2Size; k++) newT2[k] = t2[k] + SMALL_STEP * errVec[t1Size + k];
+    } else {
+      diis.push(ampVec, errVec);
+      // H2/STO-3G has a single amplitude: three entries are already one too many
+      diis.dropDependent();
+    }
     if (diis.canExtrapolate()) {
       const extrap = diis.extrapolate();
       for (let k = 0; k < t1Size; k++) newT1[k] = extrap[k];
@@ -816,13 +854,22 @@ function ccsdLoop(
 
     onProgress?.(`CCSD iter ${iter.toString().padStart(2)}: E = ${Ecc.toFixed(12)}, ΔE = ${deltaE.toExponential(4)}`);
 
-    if (Math.abs(deltaE) < CONV) {
+    if (Math.abs(deltaE) < CONV && maxChange < AMP_CONV) {
+      if (Ecc > 1e-6) {
+        if (smallSteps) break;
+        onProgress?.('CCSD: not the ground state (positive energy), starting again with small steps');
+        smallSteps = true;
+        diis.reset();
+        t1 = new Float64Array(t1Size);
+        t2 = new Float64Array(t2Size);
+        continue;
+      }
       onProgress?.(`CCSD converged after ${iter} iterations`);
       return Ecc;
     }
   }
 
-  onProgress?.(`CCSD: WARNING — not converged in ${MAX_ITER} iterations`);
+  onProgress?.(CCSD_NOT_CONVERGED);
   return Ecc;
 }
 

@@ -12,7 +12,7 @@ import { ROHF } from './rohf';
 import { computeMullikenCharges, computeDipoleMoment, computeS2, computeLowdinCharges, computeWibergBondOrder, computeEnergyComponents } from './properties';
 import { computeMP2Energy, computeUMP2Energy, computeROMP2Energy } from './mp2';
 import { computeDispersion, type DispersionMethod } from './dispersion';
-import { computeCCSDEnergy, computeUCCSDEnergy, computeROCCSDEnergy } from './ccsd';
+import { computeCCSDEnergy, computeUCCSDEnergy, computeROCCSDEnergy, CCSD_NOT_CONVERGED } from './ccsd';
 import { computeMP3Energy, computeUMP3Energy, computeROMP3Energy } from './mp3';
 import { computeCIS, type CISExcitedState } from './cis';
 import { computeTDDFT } from './tddft';
@@ -24,7 +24,7 @@ import { Matrix } from '../linalg/matrix';
 import { RIData, defaultAuxBasis, defaultAuxBasisName } from './ri';
 import { computeRIMP2Energy, computeRIUMP2Energy } from './riMP2';
 import { atomicNumberToElementName } from './constants';
-import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm } from './eriWasm';
+import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, ccsdConvergedWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm } from './eriWasm';
 import type { EriBackend } from './hf';
 import type { SCFAccelMethod, SCFAccelParams } from './scfAccelerator';
 import { setCalibration, getWasmPostHFThreshold, type CalibrationData } from './calibration';
@@ -101,6 +101,8 @@ export interface WorkerResult {
   mp2Energy?: number;
   mp3Energy?: number;
   ccsdEnergy?: number;
+  /** The CCSD amplitudes did not converge, and ccsdEnergy is not reliable */
+  ccsdNotConverged?: boolean;
   d2Energy?: number;
   dispersionEnergy?: number;
   dispersionMethod?: DispersionMethod;
@@ -299,6 +301,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     let mp2Energy: number | undefined;
     let mp3Energy: number | undefined;
     let ccsdEnergy: number | undefined;
+    let ccsdNotConverged = false;
     let moldenText: string | undefined;
     let cisStates: CISExcitedState[] | undefined;
     let cisIsTriplet = false;
@@ -362,11 +365,14 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         post({ type: 'step', id: 'ccsd', status: 'start' });
         post({ type: 'progress', message: `Computing CCSD correlation energy${useWasmPH ? ' (WASM)' : ''}...` });
         const ccsdProgress = (msg: string) => {
+          if (msg === CCSD_NOT_CONVERGED) ccsdNotConverged = true;
           post({ type: 'progress', message: msg });
           post({ type: 'step', id: 'ccsd', status: 'update', detail: ccsdDetailFromMsg(msg) });
         };
         if (useWasmPH) {
-          ccsdEnergy = computeCCSDEnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis)
+          const wasmEnergy = computeCCSDEnergyWasm(hf.eriStore.data, hf.coefficients.data, hf.orbitalEnergies, numOccupied, mol.numBasis);
+          if (wasmEnergy !== null && !ccsdConvergedWasm()) ccsdProgress(CCSD_NOT_CONVERGED);
+          ccsdEnergy = wasmEnergy
             ?? computeCCSDEnergy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, ccsdProgress);
         } else {
           ccsdEnergy = computeCCSDEnergy(hf.coefficients, hf.orbitalEnergies, hf.eriStore, numOccupied, mol.numBasis, ccsdProgress);
@@ -579,6 +585,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         post({ type: 'step', id: 'ccsd', status: 'start' });
         post({ type: 'progress', message: 'Computing ROCCSD correlation energy...' });
         const ccsdProgress = (msg: string) => {
+          if (msg === CCSD_NOT_CONVERGED) ccsdNotConverged = true;
           post({ type: 'progress', message: msg });
           post({ type: 'step', id: 'ccsd', status: 'update', detail: ccsdDetailFromMsg(msg) });
         };
@@ -658,6 +665,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
         post({ type: 'step', id: 'ccsd', status: 'start' });
         post({ type: 'progress', message: 'Computing UCCSD correlation energy...' });
         const ccsdProgress = (msg: string) => {
+          if (msg === CCSD_NOT_CONVERGED) ccsdNotConverged = true;
           post({ type: 'progress', message: msg });
           post({ type: 'step', id: 'ccsd', status: 'update', detail: ccsdDetailFromMsg(msg) });
         };
@@ -778,6 +786,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       mp2Energy,
       mp3Energy,
       ccsdEnergy,
+      ccsdNotConverged,
       d2Energy,
       dispersionEnergy,
       dispersionMethod: dispersionMethodOut,

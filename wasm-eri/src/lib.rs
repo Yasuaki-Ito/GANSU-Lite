@@ -155,6 +155,12 @@ pub fn compute_ccsd_wasm(
     ccsd::compute_ccsd(eri, coeff, epsilon, nocc, num_basis)
 }
 
+/// Whether the last CCSD calculation converged
+#[wasm_bindgen]
+pub fn ccsd_converged_wasm() -> bool {
+    ccsd::last_converged()
+}
+
 // ---------------------------------------------------------------------------
 // UHF post-HF entry points
 // ---------------------------------------------------------------------------

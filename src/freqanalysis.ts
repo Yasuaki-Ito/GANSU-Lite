@@ -233,8 +233,17 @@ function render(): void {
 
 // ── Computation ──────────────────────────────────────────────────────
 
+class Cancelled extends Error {}
+
+/** Lets a click on Cancel through, and leaves the calculation if there was one */
+async function checkCancelled(): Promise<void> {
+  await new Promise<void>(r => setTimeout(r, 0));
+  if (stopRequested) throw new Cancelled();
+}
+
 async function runAnalysis(): Promise<void> {
   running = true;
+  stopRequested = false;
   result = null;
   render();
 
@@ -247,7 +256,9 @@ async function runAnalysis(): Promise<void> {
     { id: 'thermo', label: 'Thermochemistry' },
   ];
 
-  const tracker = new ProgressTracker(stepDefs);
+  const tracker = new ProgressTracker(stepDefs, () => { stopRequested = true; });
+  /** For the callbacks of a calculation: throwing there leaves it */
+  const throwIfCancelled = () => { if (stopRequested) throw new Cancelled(); };
 
   try {
     const scen = selectedScen;
@@ -279,7 +290,7 @@ async function runAnalysis(): Promise<void> {
       for (let iter = 0; iter < maxIter; iter++) {
         const m = new Molecular(buildAtoms(curCoords), basis, scen.charge);
         const r = await buildHFOrDFT(m, basis, theoryChoice, 'RHF') as RHF;
-        curE = await r.solve({ eriBackend });
+        curE = await r.solve({ eriBackend, onIteration: throwIfCancelled });
         const dftCtx = (r.xcFunctional && r.grid) ? { functional: r.xcFunctional, grid: r.grid } : undefined;
         const g = computeRHFGradient(
           m.primitiveShells, m.atoms, m.cgtoNormalizationFactors, m.numBasis,
@@ -288,7 +299,7 @@ async function runAnalysis(): Promise<void> {
         let maxF = 0;
         for (let i = 0; i < g.length; i++) maxF = Math.max(maxF, Math.abs(g[i]));
         tracker.updateStep('geomopt', `iter ${iter+1}  E=${curE.toFixed(6)}  |F|=${maxF.toExponential(2)}`);
-        await new Promise<void>(r => setTimeout(r, 0));
+        await checkCancelled();
         if (maxF < tol) break;
         // Armijo backtracking
         let alpha = 0.5;
@@ -299,7 +310,7 @@ async function runAnalysis(): Promise<void> {
           for (let i = 0; i < curCoords.length; i++) trialCoords[i] = curCoords[i] - alpha * g[i];
           const mt = new Molecular(buildAtoms(trialCoords), basis, scen.charge);
           const rt = await buildHFOrDFT(mt, basis, theoryChoice, 'RHF') as RHF;
-          const eT = await rt.solve({ eriBackend });
+          const eT = await rt.solve({ eriBackend, onIteration: throwIfCancelled });
           if (eT <= curE + 1e-4 * alpha * dirGrad) {
             curCoords = trialCoords;
             accepted = true;
@@ -322,10 +333,12 @@ async function runAnalysis(): Promise<void> {
     const energy = await rhf.solve({
       eriBackend,
       onIteration: (_iter, _e, de) => {
+        throwIfCancelled();
         tracker.updateStep('scf', `dE = ${de.toExponential(2)}`);
       },
     });
     tracker.completeStep('scf', `E = ${energy.toFixed(8)} Eh`);
+    await checkCancelled();
 
     // Hessian (numerical via FD of analytic gradient; pass dftConfig if DFT chosen)
     tracker.startStep('hessian');
@@ -335,9 +348,10 @@ async function runAnalysis(): Promise<void> {
       : { functional: theoryChoice, gridLevel: 'medium' };
     const hess = await computeHessianAuto(
       scen.atomicNumbers, refCoords, basis, scen.charge, 5e-4,
-      (msg) => tracker.updateStep('hessian', msg),
+      (msg) => { throwIfCancelled(); tracker.updateStep('hessian', msg); },
       hessDftConfig,
     );
+    await checkCancelled();
     tracker.completeStep('hessian');
 
     // Vibrational analysis
@@ -359,9 +373,13 @@ async function runAnalysis(): Promise<void> {
 
     setTimeout(() => tracker.close(), 800);
   } catch (e) {
-    tracker.failRemaining();
-    console.error(e);
-    setTimeout(() => tracker.close(), 2000);
+    if (e instanceof Cancelled) {
+      tracker.cancel();
+    } else {
+      tracker.failRemaining();
+      console.error(e);
+      setTimeout(() => tracker.close(), 2000);
+    }
   }
 
   running = false;

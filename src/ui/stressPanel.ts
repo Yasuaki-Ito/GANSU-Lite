@@ -145,14 +145,14 @@ function runPoint(
   budgetMs: number,
   dft: boolean,
   onProgress: (msg: string, elapsedMs: number) => void,
-  registerWorker: (w: Worker | null) => void,
-): Promise<PointOutcome> {
+  /** Receives the function that stops the point, and null once it is over */
+  registerStop: (stop: (() => void) | null) => void,
+): Promise<PointOutcome | 'stopped'> {
   return new Promise((resolve) => {
     const worker = new Worker(
       new URL('../core/stressWorker.ts', import.meta.url),
       { type: 'module' },
     );
-    registerWorker(worker);
 
     let settled = false;
     const t0 = performance.now();
@@ -165,14 +165,15 @@ function runPoint(
     // that later times out or dies still knows how big it was.
     let observedNbasis: number | null = null;
 
-    const finish = (o: PointOutcome) => {
+    const finish = (o: PointOutcome | 'stopped') => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       worker.terminate();
-      registerWorker(null);
+      registerStop(null);
       resolve(o);
     };
+    registerStop(() => finish('stopped'));
 
     const partial = () => ({
       nbasis: observedNbasis,
@@ -499,14 +500,14 @@ let state: {
   points: StressPoint[];
   running: boolean;
   stopRequested: boolean;
-  activeWorker: Worker | null;
+  stopActive: (() => void) | null;
   output: StressOutput | null;
 } = {
   series: STRESS_SERIES[0],
   points: [],
   running: false,
   stopRequested: false,
-  activeWorker: null,
+  stopActive: null,
   output: null,
 };
 
@@ -612,8 +613,8 @@ export function wireStressPanel(getBackendLabel: () => string): void {
   $('cb-stress-run')?.addEventListener('click', () => { void runStress(getBackendLabel); });
   $('cb-stress-stop')?.addEventListener('click', () => {
     state.stopRequested = true;
-    state.activeWorker?.terminate();
     setStatus('stopping…');
+    state.stopActive?.();
   });
   $('cb-stress-reset')?.addEventListener('click', () => {
     clearCheckpoint();
@@ -735,7 +736,7 @@ async function runStress(getBackendLabel: () => string): Promise<void> {
   // instantiation and JIT warm-up do not land in a measured number.
   try {
     setStatus('warm-up…');
-    await runPoint(series.xyz(ladder[0]), basisGBS, budgetMs, dft, () => {}, w => { state.activeWorker = w; });
+    await runPoint(series.xyz(ladder[0]), basisGBS, budgetMs, dft, () => {}, stop => { state.stopActive = stop; });
   } catch { /* a failing warm-up is reported again by the real first point */ }
 
   for (const n of ladder) {
@@ -763,8 +764,17 @@ async function runStress(getBackendLabel: () => string): Promise<void> {
         }
         setStatus(`${name} — ${msg} (${(ms / 1000).toFixed(1)} s)`);
       },
-      w => { state.activeWorker = w; },
+      stop => { state.stopActive = stop; },
     );
+    if (outcome === 'stopped') {
+      // Not a result of the device, and not a crash to recover from either
+      saveCheckpoint({
+        seriesId: series.id, method, budgetSeconds: budgetS,
+        points: state.points, inFlight: null,
+      });
+      setStatus('stopped');
+      break;
+    }
 
     const point: StressPoint = { n, name, natoms, ...outcome };
     state.points.push(point);
@@ -798,7 +808,6 @@ async function runStress(getBackendLabel: () => string): Promise<void> {
   };
   renderSummary();
   state.running = false;
-  state.activeWorker = null;
   if (runBtn) runBtn.disabled = false;
   if (stopBtn) stopBtn.disabled = true;
   if (!state.stopRequested) setStatus('done');

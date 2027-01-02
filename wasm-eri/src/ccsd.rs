@@ -5,6 +5,7 @@
 ///
 /// Reference: Stanton, Gauss, Watts, Bartlett (JCP 94, 4334, 1991).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use crate::mp3::{full_mo_transform, full_mo_transform_4c};
 use crate::simd_utils;
 
@@ -20,6 +21,17 @@ fn t2idx(i: usize, j: usize, a: usize, b: usize, nocc: usize, nvir: usize) -> us
 // ---------------------------------------------------------------------------
 // DIIS
 // ---------------------------------------------------------------------------
+
+// A positive energy is not the ground state: start again with small steps (see ccsd.ts)
+const SMALL_STEP: f64 = 0.1;
+const SMALL_STEP_UNTIL: f64 = 0.05;
+
+/// Whether the last CCSD calculation converged
+static CONVERGED: AtomicBool = AtomicBool::new(true);
+
+pub fn last_converged() -> bool {
+    CONVERGED.load(Ordering::Relaxed)
+}
 
 struct Diis {
     max_size: usize,
@@ -44,6 +56,37 @@ impl Diis {
         if self.amp_history.len() > self.max_size {
             self.amp_history.remove(0);
             self.err_history.remove(0);
+        }
+    }
+
+    /// Drop the entries whose error adds no new direction to the newer ones: the equations are
+    /// singular with them, and the coefficients arbitrary. H2/STO-3G has a single amplitude, so
+    /// three entries are already too many. (DIIS.dropDependent in diis.ts)
+    fn drop_dependent(&mut self) {
+        let newest = self.err_history.len() - 1;
+        let mut directions: Vec<Vec<f64>> = Vec::new();
+        for i in (0..newest).rev() {
+            let mut d: Vec<f64> = self.err_history[i].iter()
+                .zip(&self.err_history[self.err_history.len() - 1])
+                .map(|(e, last)| e - last)
+                .collect();
+            let norm = simd_utils::dot(&d, &d).sqrt();
+            for _pass in 0..2 {
+                for q in &directions {
+                    let c = simd_utils::dot(q, &d);
+                    simd_utils::daxpy(-c, q, &mut d);
+                }
+            }
+            let rest = simd_utils::dot(&d, &d).sqrt();
+            if rest > 1e-4 * norm {
+                for v in d.iter_mut() {
+                    *v /= rest;
+                }
+                directions.push(d);
+            } else {
+                self.amp_history.remove(i);
+                self.err_history.remove(i);
+            }
         }
     }
 
@@ -212,9 +255,12 @@ fn ccsd_spatial_loop(
 
     let mut ecc = energy(&t1, &t2);
 
-    let mut diis = Diis::new(8, 4);
+    CONVERGED.store(false, Ordering::Relaxed);
+    let mut diis = Diis::new(8, 2);
+    let mut small_steps = false;
     let max_iter = 100;
     let conv = 1e-10;
+    let amp_conv = 1e-7; // largest change of an amplitude
 
     for _iter in 1..=max_iter {
 
@@ -553,7 +599,18 @@ fn ccsd_spatial_loop(
             amp_vec[t1_size + k] = new_t2[k];
             err_vec[t1_size + k] = new_t2[k] - t2[k];
         }
-        diis.push(&amp_vec, &err_vec);
+        let max_change = err_vec.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+        if small_steps && max_change > SMALL_STEP_UNTIL {
+            for k in 0..t1_size {
+                new_t1[k] = t1[k] + SMALL_STEP * err_vec[k];
+            }
+            for k in 0..t2_size {
+                new_t2[k] = t2[k] + SMALL_STEP * err_vec[t1_size + k];
+            }
+        } else {
+            diis.push(&amp_vec, &err_vec);
+            diis.drop_dependent();
+        }
         if diis.can_extrapolate() {
             let extrap = diis.extrapolate();
             for k in 0..t1_size {
@@ -571,7 +628,18 @@ fn ccsd_spatial_loop(
         let delta_e = new_ecc - ecc;
         ecc = new_ecc;
 
-        if delta_e.abs() < conv {
+        if delta_e.abs() < conv && max_change < amp_conv {
+            if ecc > 1e-6 {
+                if small_steps {
+                    break;
+                }
+                small_steps = true;
+                diis = Diis::new(8, 2);
+                t1 = vec![0.0_f64; t1_size];
+                t2 = vec![0.0_f64; t2_size];
+                continue;
+            }
+            CONVERGED.store(true, Ordering::Relaxed);
             return ecc;
         }
     }
@@ -647,9 +715,12 @@ fn ccsd_loop<F: Fn(usize, usize, usize, usize) -> f64>(
 
     let mut ecc = energy(&t1, &t2);
 
-    let mut diis = Diis::new(8, 4);
+    CONVERGED.store(false, Ordering::Relaxed);
+    let mut diis = Diis::new(8, 2);
+    let mut small_steps = false;
     let max_iter = 100;
     let conv = 1e-10;
+    let amp_conv = 1e-7; // largest change of an amplitude
 
     for _iter in 1..=max_iter {
         let mut tau_tilde = vec![0.0_f64; t2_size];
@@ -905,7 +976,18 @@ fn ccsd_loop<F: Fn(usize, usize, usize, usize) -> f64>(
             amp_vec[t1_size + k] = new_t2[k];
             err_vec[t1_size + k] = new_t2[k] - t2[k];
         }
-        diis.push(&amp_vec, &err_vec);
+        let max_change = err_vec.iter().fold(0.0_f64, |m, e| m.max(e.abs()));
+        if small_steps && max_change > SMALL_STEP_UNTIL {
+            for k in 0..t1_size {
+                new_t1[k] = t1[k] + SMALL_STEP * err_vec[k];
+            }
+            for k in 0..t2_size {
+                new_t2[k] = t2[k] + SMALL_STEP * err_vec[t1_size + k];
+            }
+        } else {
+            diis.push(&amp_vec, &err_vec);
+            diis.drop_dependent();
+        }
         if diis.can_extrapolate() {
             let extrap = diis.extrapolate();
             for k in 0..t1_size { new_t1[k] = extrap[k]; }
@@ -919,7 +1001,18 @@ fn ccsd_loop<F: Fn(usize, usize, usize, usize) -> f64>(
         let delta_e = new_ecc - ecc;
         ecc = new_ecc;
 
-        if delta_e.abs() < conv {
+        if delta_e.abs() < conv && max_change < amp_conv {
+            if ecc > 1e-6 {
+                if small_steps {
+                    break;
+                }
+                small_steps = true;
+                diis = Diis::new(8, 2);
+                t1 = vec![0.0_f64; t1_size];
+                t2 = vec![0.0_f64; t2_size];
+                continue;
+            }
+            CONVERGED.store(true, Ordering::Relaxed);
             return ecc;
         }
     }

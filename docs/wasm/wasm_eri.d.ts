@@ -2,6 +2,11 @@
 /* eslint-disable */
 
 /**
+ * Whether the last CCSD calculation converged
+ */
+export function ccsd_converged_wasm(): boolean;
+
+/**
  * Compute 2-electron gradient contribution.
  * shells_flat: Float64Array with 8 fields per shell (ext format with atomIndex)
  * density: n×n density matrix (row-major)
@@ -165,6 +170,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly ccsd_converged_wasm: () => number;
     readonly compute_2e_gradient_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly compute_2e_hessian_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly compute_ccsd_wasm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;

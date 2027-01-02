@@ -1427,6 +1427,10 @@ export function initApp(root: HTMLElement) {
       energyRows += `
         <tr title="${t('res.ccsdCorrTip')}"><td>${t('res.ccsdCorr')}</td><td>${result.ccsdEnergy.toFixed(10)} Hartree</td></tr>
         <tr title="${t('res.totalCCSDTip')}"><td>${t('res.totalCCSD')}</td><td>${totalCCSD.toFixed(10)} Hartree</td></tr>`;
+      if (result.ccsdNotConverged) {
+        energyRows += `
+        <tr><td colspan="2" style="color:var(--color-error);white-space:normal">${t('res.ccsdNotConverged')}</td></tr>`;
+      }
     }
     if (result.dispersionEnergy != null && result.dispersionMethod && result.dispersionMethod !== 'none') {
       const tag = result.dispersionMethod === 'd2' ? 'D2'
