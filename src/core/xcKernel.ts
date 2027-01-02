@@ -40,7 +40,7 @@ export function xcKernelAtPoint(
       gammaAA: ax * ax + ay * ay, gammaBB: bx * bx + by * by, gammaAB: ax * bx + ay * by,
       tauA: (tau + t) / 2, tauB: (tau + s * t) / 2,
     };
-    return (fn.energyPerParticle?.(inp) ?? fn.evaluate(inp).exc) * (rhoA + rhoB);
+    return fn.evaluate(inp).exc * (rhoA + rhoB);
   };
 
   const hr = H * rho;

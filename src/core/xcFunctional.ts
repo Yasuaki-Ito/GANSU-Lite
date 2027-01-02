@@ -38,8 +38,6 @@ export interface XCFunctional {
   exactExchangeFraction: number; // = α (HF fraction at r=0)
   rangeSeparation?: RangeSeparation; // present for RSH functionals
   evaluate(inp: XCInput): XCOutput;
-  /** Only exc, for functionals whose evaluate() is much more expensive. */
-  energyPerParticle?(inp: XCInput): number;
 }
 
 // ── LDA: Slater exchange ──
@@ -451,224 +449,158 @@ function makePBE0(): XCFunctional {
 
 // ── TPSS meta-GGA (Tao, Perdew, Staroverov, Scuseria, PRL 91, 146401, 2003) ──
 
-/** TPSS exchange contribution from one spin channel (energy density per volume).
- *  Direct spin convention: e_x^σ = -2^(1/3) C_x ρ_σ^(4/3) · F_x(p_pol, α_pol)
- *  where F_x arguments are computed from the polarised reference (2ρ_σ). */
-function tpssExchangeEnergyDensity(rhoSig: number, gammaSig: number, tauSig: number): number {
-  if (rhoSig < 1e-20) return 0;
-  // Clamp physical inputs: |∇ρ|² and τ are non-negative by definition.
-  // FD-perturbed γ in V_xc evaluation can otherwise go slightly negative and
-  // propagate as NaN through tauW = sigma/(8ρ) → z = min(1, sigma/0) → -∞ in t3/t5.
-  if (gammaSig < 0) gammaSig = 0;
-  if (tauSig < 0) tauSig = 0;
-  // Polarised reference for F_x evaluation
-  const rhoPol = 2 * rhoSig;
-  const sigmaPol = 4 * gammaSig;        // |∇(2ρ)|²
-  const tauPol = 2 * tauSig;            // 2τ_σ for polarised reference
+/** (3π²)^(2/3) */
+const K_TF = Math.pow(3 * Math.PI * Math.PI, 2 / 3);
 
-  // Reduced gradient p = s²
-  const denom_p = 4 * Math.pow(3 * Math.PI * Math.PI, 2 / 3) * Math.pow(rhoPol, 8 / 3);
-  let p = sigmaPol / denom_p; if (p < 0) p = 0;
-  const tauUnif = 0.3 * Math.pow(3 * Math.PI * Math.PI, 2 / 3) * Math.pow(rhoPol, 5 / 3);
-  const tauW = sigmaPol / (8 * rhoPol);
-  const tauPos = Math.max(tauPol, tauW);
-  // z = τ_W/τ_pos ∈ [0, 1]. When tauPos=0 (no kinetic density at all, e.g. when
-  // FD-perturbed γ is clamped to 0 and τ is unset), 0/0 is NaN — convention: 0.
-  const z = tauPos > 1e-30 ? Math.min(1.0, tauW / tauPos) : 0;
-  const alpha = Math.max(0, (tauPos - tauW) / Math.max(tauUnif, 1e-30));
-
-  // TPSS constants
+/** TPSS exchange of one spin, -2^(1/3) C_x ρσ^(4/3) F_x(p, z, α) with the arguments of the
+ *  polarised reference (2ρσ): energy per volume and derivatives. */
+function tpssExchange(rho: number, gamma: number, tau: number): { e: number; vrho: number; vgamma: number; vtau: number } {
+  if (rho < 1e-20) return { e: 0, vrho: 0, vgamma: 0, vtau: 0 };
   const KAPPA = 0.804, MU = 0.21951, b = 0.40, c = 1.59096, e = 1.537;
+  const sqrtE = Math.sqrt(e);
 
-  const safe1 = 1 + b * alpha * (alpha - 1);
-  const sqrt_safe = Math.sqrt(Math.max(safe1, 1e-30));
-  const qb = (9 / 20) * (alpha - 1) / sqrt_safe + (2 / 3) * p;
+  const rho53 = Math.pow(2 * rho, 5 / 3);
+  const pPerGamma = 1 / (K_TF * rho53 * 2 * rho);
+  const p = gamma * pPerGamma;                                 // s²
+  const tauUnif = 0.3 * K_TF * rho53;
+  const z = tau > 0 ? gamma / (8 * rho * tau) : 0;             // τ_W/τ
+  const alpha = (2 * tau - gamma / (4 * rho)) / tauUnif;
 
-  const z2 = z * z;
-  const onePz2 = 1 + z2;
-  const t1 = (10 / 81 + c * z2 / (onePz2 * onePz2)) * p;
-  const t2 = (146 / 2025) * qb * qb;
-  // t3: -(73/405) q̃_b · sqrt[(1/2)(3/5)² z² + (1/2) p²]
-  const t3 = -(73 / 405) * qb * Math.sqrt(0.18 * z2 + 0.5 * p * p);
-  const t4 = (1 / KAPPA) * Math.pow(10 / 81, 2) * p * p;
-  // t5: 2√e · (10/81) · (3/5)² · z²   (note: (3/5)² is a plain number, not (3π²)^(2/3))
-  const t5 = 2 * Math.sqrt(e) * (10 / 81) * 0.36 * z2;
-  const t6 = e * MU * p * p * p;
-  const denomX = (1 + Math.sqrt(e) * p);
-  const xx = (t1 + t2 + t3 + t4 + t5 + t6) / (denomX * denomX);
+  const S2 = 1 + b * alpha * (alpha - 1);                      // at least 0.9
+  const S = Math.sqrt(S2);
+  const qb = (9 / 20) * (alpha - 1) / S + (2 / 3) * p;
+  const dqb_dalpha = (9 / 20) * (1 - b * (alpha - 1) * (2 * alpha - 1) / (2 * S2)) / S;
 
-  const Fx = 1 + KAPPA - KAPPA / (1 + xx / KAPPA);
+  const z2 = z * z, onePz2 = 1 + z2;
+  const c1 = 10 / 81 + c * z2 / (onePz2 * onePz2);
+  const dc1_dz = 2 * c * z * (1 - z2) / (onePz2 * onePz2 * onePz2);
+  const Q = Math.sqrt(0.18 * z2 + 0.5 * p * p);
+  const c4 = (10 / 81) * (10 / 81) / KAPPA;
+  const c5 = 2 * sqrtE * (10 / 81) * 0.36;
+  const num = c1 * p + (146 / 2025) * qb * qb - (73 / 405) * qb * Q + c4 * p * p + c5 * z2 + e * MU * p * p * p;
+  const dnum_dqb = (292 / 2025) * qb - (73 / 405) * Q;
+  const dnum_dp = c1 + dnum_dqb * (2 / 3) - (Q > 0 ? (73 / 405) * qb * 0.5 * p / Q : 0) + 2 * c4 * p + 3 * e * MU * p * p;
+  const dnum_dz = dc1_dz * p - (Q > 0 ? (73 / 405) * qb * 0.18 * z / Q : 0) + 2 * c5 * z;
 
-  // Direct spin formula matching existing slaterExchange convention:
-  //   e_x[ρ_α, ρ_β] = -2^(1/3) C_x (ρ_α^(4/3) + ρ_β^(4/3))   (LDA, F_x=1)
-  // → per-spin contribution = -2^(1/3) C_x ρ_σ^(4/3) · F_x_σ
-  return -Math.pow(2, 1 / 3) * CX * Math.pow(rhoSig, 4 / 3) * Fx;
+  const D = 1 + sqrtE * p;
+  const x = num / (D * D);
+  const q = 1 + x / KAPPA;
+  const F = 1 + KAPPA - KAPPA / q;
+  const dF = 1 / (q * q * D * D);                              // dF/d(num)
+  const Fp = dF * (dnum_dp - 2 * sqrtE * num / D);
+  const Fz = dF * dnum_dz;
+  const Falpha = dF * dnum_dqb * dqb_dalpha;
+
+  const r13 = Math.cbrt(rho);
+  const ex = -Math.pow(2, 1 / 3) * CX * rho * r13;             // LDA
+  return {
+    e: ex * F,
+    vrho: ex * ((4 / 3) * F - (8 / 3) * p * Fp - z * Fz + (gamma / (4 * rho * tauUnif) - (5 / 3) * alpha) * Falpha) / rho,
+    vgamma: ex * (Fp * pPerGamma + (tau > 0 ? Fz / (8 * rho * tau) : 0) - Falpha / (4 * rho * tauUnif)),
+    vtau: ex * ((tau > 0 ? -z * Fz / tau : 0) + 2 * Falpha / tauUnif),
+  };
 }
 
-/** TPSS exchange (sums spin contributions, returns total ε_x at point and density-weighted form). */
-function tpssExchange(rhoA: number, rhoB: number,
-  gAA: number, gBB: number,
-  tauA: number, tauB: number): { excTimesRho: number } {
-  const eA = rhoA > 1e-20 ? tpssExchangeEnergyDensity(rhoA, gAA, tauA) : 0;
-  const eB = rhoB > 1e-20 ? tpssExchangeEnergyDensity(rhoB, gBB, tauB) : 0;
-  return { excTimesRho: eA + eB };
-}
-
-/** TPSS correlation (full PKZB form, Tao-Perdew-Staroverov-Scuseria 2003, Eq. 12-14).
+/** TPSS correlation (Tao-Perdew-Staroverov-Scuseria 2003, Eqs. 11-14), energy per volume:
  *
- *   ε_c^PKZB = ε_c^PBE · (1 + C(ζ, ξ)·R²)
- *            - (1 + C(ζ, ξ))·R²·Σ_σ (ρ_σ/ρ) · max[ε_c^PBE(ρ_σ, 0, ∇ρ_σ), ε_c^PBE]
- *   ε_c^TPSS = ε_c^PKZB · (1 + d · ε_c^PKZB · R³)
+ *   e = P (1 + d P R³/ρ),  P = E (1 + C R²) - (1 + C) R² Σ_σ M_σ
  *
- *   R = τ_W/τ,  τ_W = |∇ρ|²/(8ρ),  τ = τ_α + τ_β
- *   C(ζ, ξ) = C(ζ, 0) / [1 + ξ²·((1+ζ)^{-4/3} + (1-ζ)^{-4/3})/2]^4
- *   C(ζ, 0) = 0.53 + 0.87 ζ² + 0.50 ζ⁴ + 2.26 ζ⁶
- *   ξ = |∇ζ|/(2·(3π²ρ)^{1/3})
- *   d = 2.8
+ *   E = PBE correlation;  M_σ = ρσ max[ε_c^PBE(ρσ, 0, ∇ρσ), ε_c^PBE]
+ *   R = τ_W/τ,  τ_W = |∇ρ|²/(8ρ),  τ = τ_α + τ_β,  d = 2.8
+ *   C(ζ, ξ) = (0.53 + 0.87 ζ² + 0.50 ζ⁴ + 2.26 ζ⁶) / (1 + U)⁴
+ *   U = ξ² [(1+ζ)^(-4/3) + (1-ζ)^(-4/3)] / 2,  ξ = |∇ζ| / (2 (3π²ρ)^(1/3))
  *
- *   The "self-interaction correction" piece (subtracts spin-isolated PBE) suppresses
- *   correlation in single-orbital regions where R → 1. Returns the per-volume
- *   energy density ε_c·ρ. */
-function tpssCorrelationEnergyDensity(rhoA: number, rhoB: number,
-  gAA: number, gBB: number, gAB: number,
-  tauA: number, tauB: number): number {
+ *   The M term takes out the self-interaction where a single orbital dominates (R → 1). */
+function tpssCorrelation(rhoA: number, rhoB: number, gAA: number, gBB: number, gAB: number, tau: number) {
   const rho = rhoA + rhoB;
-  if (rho < 1e-20) return 0;
-  // Clamp non-negative inputs (see tpssExchangeEnergyDensity comment)
-  if (gAA < 0) gAA = 0;
-  if (gBB < 0) gBB = 0;
-  if (tauA < 0) tauA = 0;
-  if (tauB < 0) tauB = 0;
-  // gAB can legitimately be negative (∇ρ_α · ∇ρ_β); leave it alone.
-  const tau = tauA + tauB;
-  const gammaTotal = gAA + 2 * gAB + gBB;  // |∇ρ|²
-  const tauW = gammaTotal / (8 * rho);
-  // R = τ_W / τ; clip to [0, 1] (physical bound; numerical noise may push slightly above)
-  let R = tau > 1e-20 ? tauW / tau : 0;
-  if (R > 1) R = 1;
-  if (R < 0) R = 0;
+  const full = pbeCorrelation(rhoA, rhoB, gAA, gBB, gAB);
+  const E = full.exc * rho;
+  const vgFull = full.vgammaAA!;
 
-  // Full system PBE correlation per particle
-  const pbeFull = pbeCorrelation(rhoA, rhoB, gAA, gBB, gAB).exc;
+  // M_σ and its derivatives: PBE of the spin on its own, but not below that of the full system
+  const own = (r: number, g: number) => {
+    if (r < 1e-20) return null;
+    const o = pbeCorrelation(r, 0, g, 0, 0);
+    return o.exc > full.exc ? o : null;
+  };
+  const a = own(rhoA, gAA), bb = own(rhoB, gBB);
+  const xa = rhoA / rho, xb = rhoB / rho;
+  const M = (a ? rhoA * a.exc : xa * E) + (bb ? rhoB * bb.exc : xb * E);
+  const shared = (a ? 0 : xa) + (bb ? 0 : xb);                 // the part of M that is E itself
+  const dM_dA = (a ? a.vrhoA : full.exc) + shared * (full.vrhoA - full.exc);
+  const dM_dB = (bb ? bb.vrhoA : full.exc) + shared * (full.vrhoB - full.exc);
+  const dM_gAA = (a ? a.vgammaAA! : 0) + shared * vgFull;
+  const dM_gBB = (bb ? bb.vgammaAA! : 0) + shared * vgFull;
 
-  // PBE of each spin on its own (fully polarised), but not below that of the full system
-  const pbeA = rhoA > 1e-20 ? Math.max(pbeFull, pbeCorrelation(rhoA, 0, gAA, 0, 0).exc) : 0;
-  const pbeB = rhoB > 1e-20 ? Math.max(pbeFull, pbeCorrelation(0, rhoB, 0, gBB, 0).exc) : 0;
-  const sumSig = (rhoA / rho) * pbeA + (rhoB / rho) * pbeB;
+  // C(ζ, ξ). |∇ζ|² = 4 Y/ρ²; an empty spin has no gradient, so its divergent power is dropped
+  const zeta = xa - xb, zz = zeta * zeta;
+  const C0 = 0.53 + zz * (0.87 + zz * (0.50 + zz * 2.26));
+  const dC0 = zeta * (1.74 + zz * (2 + zz * 13.56));
+  const pw = (v: number) => v > 1e-10 ? Math.pow(2 * v, -4 / 3) : 0;
+  const pa = pw(xa), pb = pw(xb);
+  const Y = xb * xb * gAA - 2 * xa * xb * gAB + xa * xa * gBB;
+  const h = 1 / (2 * K_TF * Math.pow(rho, 8 / 3));
+  const hG = h * (pa + pb);
+  const U = Math.max(0, hG * Y);
+  const C = C0 / Math.pow(1 + U, 4);
+  const dC_dU = -4 * C / (1 + U);
+  const dU_dxa = hG * 2 * (xa * gBB - xb * gAA + (xa - xb) * gAB)
+    - (4 / 3) * h * Y * ((pa > 0 ? pa / xa : 0) - (pb > 0 ? pb / xb : 0));
+  const dC_dxa = 2 * dC0 / Math.pow(1 + U, 4) + dC_dU * dU_dxa;
 
-  // Spin polarization ζ and its reduced gradient ξ
-  const zeta = (rhoA - rhoB) / rho;
-  // |∇ζ|² = |∇(ρ_α - ρ_β)/ρ - (ρ_α - ρ_β)·∇ρ/ρ²|²
-  // For the closed-shell case (ζ=0) this is well-defined; for the polarised case
-  // we approximate using the spin-channel gradients:
-  //   ∇ρ_σ = (1±ζ)/2 · ∇ρ + ρ/2 · (±)∇ζ  → ∇ζ = 2·(∇ρ_α - ρ_α/ρ·∇ρ)/ρ_total
-  // Simpler: use |∇ρ_α - ρ_α/ρ·∇ρ_total|² · (2/ρ)² for |∇ζ|²
-  // |∇ρ_α|² = gAA, |∇ρ_β|² = gBB, ∇ρ_α·∇ρ_β = gAB
-  // |∇ζ|² = |2/ρ · (∇ρ_α - (ρ_α/ρ)·∇ρ_total)|²
-  //       = (4/ρ²) · [|∇ρ_α|² - 2(ρ_α/ρ)·∇ρ_α·∇ρ_total + (ρ_α/ρ)²·|∇ρ_total|²]
-  const xa = rhoA / rho;
-  const dotAtot = gAA + gAB;     // ∇ρ_α · ∇ρ_total
-  const gradZeta2 = (4 / (rho * rho)) * (gAA - 2 * xa * dotAtot + xa * xa * gammaTotal);
-  const kF = Math.pow(3 * Math.PI * Math.PI * rho, 1 / 3);
-  const xi2 = gradZeta2 / Math.max(4 * kF * kF, 1e-30);
-
-  // C(ζ, 0) — TPSS Eq. 13
-  const z2 = zeta * zeta;
-  const C0 = 0.53 + 0.87 * z2 + 0.50 * z2 * z2 + 2.26 * z2 * z2 * z2;
-  // Spin-symmetry suppression factor for |ζ| ≈ 1 (singular; clip)
-  const oneP = 1 + zeta, oneM = 1 - zeta;
-  const oneP43 = oneP > 1e-10 ? Math.pow(oneP, -4 / 3) : 1e10;
-  const oneM43 = oneM > 1e-10 ? Math.pow(oneM, -4 / 3) : 1e10;
-  const denomC4 = Math.pow(1 + xi2 * (oneP43 + oneM43) / 2, 4);
-  const C = C0 / Math.max(denomC4, 1e-30);
-
+  const gTotal = Math.max(0, gAA + 2 * gAB + gBB);
+  const R = tau > 0 ? gTotal / (8 * rho * tau) : 0;
   const R2 = R * R;
-  const R3 = R2 * R;
+  const dR_dg = tau > 0 ? 1 / (8 * rho * tau) : 0;
 
-  // PKZB part
-  const pkzb = pbeFull * (1 + C * R2) - (1 + C) * R2 * sumSig;
+  const P = E * (1 + C * R2) - (1 + C) * R2 * M;
+  const d = 2.8;
+  const e = P + d * P * P * R2 * R / rho;
 
-  // TPSS revision: multiply by (1 + d·PKZB·R³)
-  const D_TPSS = 2.8;
-  const tpss = pkzb * (1 + D_TPSS * pkzb * R3);
-
-  return tpss * rho;  // per-volume energy density
-}
-
-/** Numerical-derivative helper: returns dF/dx via central FD. */
-function fdDeriv(f: () => number, x: number, setX: (v: number) => void, eps: number): number {
-  const h = Math.max(eps, Math.abs(x) * 1e-6);
-  setX(x + h); const fp = f();
-  setX(x - h); const fm = f();
-  setX(x);
-  return (fp - fm) / (2 * h);
+  const e_P = 1 + 2 * d * P * R2 * R / rho;
+  const e_R = e_P * 2 * R * (C * E - (1 + C) * M) + 3 * d * P * P * R2 / rho;
+  const e_C = e_P * R2 * (E - M);
+  const wE = e_P * (1 + C * R2), wM = -e_P * (1 + C) * R2;
+  // At fixed ζ: R ∝ 1/ρ, U ∝ ρ^(-8/3). ρ ∂x_a/∂ρ_α = x_b, ρ ∂x_a/∂ρ_β = -x_a
+  const common = -e_R * R / rho - d * P * P * R2 * R / (rho * rho) - e_C * dC_dU * (8 / 3) * U / rho;
+  const vg = wE * vgFull + e_R * dR_dg;
+  const gC = e_C * dC_dU * hG;
+  return {
+    e,
+    vrhoA: wE * full.vrhoA + wM * dM_dA + common + e_C * dC_dxa * xb / rho,
+    vrhoB: wE * full.vrhoB + wM * dM_dB + common - e_C * dC_dxa * xa / rho,
+    vgammaAA: vg + wM * dM_gAA + gC * xb * xb,
+    vgammaBB: vg + wM * dM_gBB + gC * xa * xa,
+    vgammaAB: 2 * vg + wM * shared * 2 * vgFull - 2 * gC * xa * xb,
+    vtau: tau > 0 ? -e_R * R / tau : 0,
+  };
 }
 
 function makeTPSS(): XCFunctional {
-  return {
-    name: 'TPSS',
-    type: 'meta-GGA',
-    exactExchangeFraction: 0,
-    energyPerParticle({ rhoA, rhoB, gammaAA = 0, gammaBB = 0, gammaAB = 0, tauA = 0, tauB = 0 }: XCInput): number {
-      if (rhoA + rhoB < 1e-20) return 0;
-      return (tpssExchange(rhoA, rhoB, gammaAA, gammaBB, tauA, tauB).excTimesRho
-        + tpssCorrelationEnergyDensity(rhoA, rhoB, gammaAA, gammaBB, gammaAB, tauA, tauB)) / (rhoA + rhoB);
-    },
-    evaluate(inp: XCInput): XCOutput {
-      const rho = inp.rhoA + inp.rhoB;
-      if (rho < 1e-20) {
-        return { exc: 0, vrhoA: 0, vrhoB: 0, vgammaAA: 0, vgammaBB: 0, vgammaAB: 0, vtauA: 0, vtauB: 0 };
-      }
-      const gAA = inp.gammaAA ?? 0, gBB = inp.gammaBB ?? 0, gAB = inp.gammaAB ?? 0;
-      const tA = inp.tauA ?? 0, tB = inp.tauB ?? 0;
+  const evaluate = ({ rhoA, rhoB, gammaAA = 0, gammaBB = 0, gammaAB = 0, tauA = 0, tauB = 0 }: XCInput): XCOutput => {
+    const rho = rhoA + rhoB;
+    if (rho < 1e-20) {
+      return { exc: 0, vrhoA: 0, vrhoB: 0, vgammaAA: 0, vgammaBB: 0, vgammaAB: 0, vtauA: 0, vtauB: 0 };
+    }
+    // τσ ≥ |∇ρσ|²/(8ρσ), with equality for a single orbital. Leave room above that: rounding goes
+    // past it, and so do the steps of the second derivatives in xcKernel.ts, which a cut would spoil
+    const LIMIT = 8 * 1.05;
+    const tA = Math.max(0, tauA), tB = Math.max(0, tauB);
+    const gAA = Math.min(Math.max(0, gammaAA), LIMIT * rhoA * tA);
+    const gBB = Math.min(Math.max(0, gammaBB), LIMIT * rhoB * tB);
+    const gMax = Math.sqrt(gAA * gBB);
+    const gAB = Math.max(-gMax, Math.min(gMax, gammaAB));
 
-      // Local mutable copies for FD
-      let rhoA = inp.rhoA, rhoB = inp.rhoB;
-      let gammaAA = gAA, gammaBB = gBB, gammaAB = gAB;
-      let tauA = tA, tauB = tB;
-
-      // Energy-times-rho (so that ε_xc returned per-electron)
-      const ETR = (): number => {
-        const ex = tpssExchange(rhoA, rhoB, gammaAA, gammaBB, tauA, tauB).excTimesRho;
-        const ec = tpssCorrelationEnergyDensity(rhoA, rhoB, gammaAA, gammaBB, gammaAB, tauA, tauB);
-        return ex + ec;
-      };
-
-      const etr0 = ETR();
-      const exc = etr0 / rho; // per-electron
-
-      // Numerical derivatives w.r.t. each variable.
-      // V = ∂(ε·ρ)/∂var = derivative of total energy density.
-      //
-      // Use a density-relative FD step. fdDeriv internally takes max(eps, |x|·1e-6),
-      // so a smaller "eps" floor lets it scale better at low densities. Roundoff
-      // floor at 1e-12 (~ sqrt(double precision)).
-      const epsRho   = Math.max(1e-12, rho * 1e-6);
-      const epsGamma = Math.max(1e-12, Math.max(gammaAA, gammaBB, Math.abs(gammaAB)) * 1e-6);
-      const epsTau   = Math.max(1e-12, Math.max(tauA, tauB) * 1e-6);
-      const vrhoA    = fdDeriv(ETR, rhoA,    v => { rhoA    = v; }, epsRho);
-      const vrhoB    = fdDeriv(ETR, rhoB,    v => { rhoB    = v; }, epsRho);
-      const vgammaAA = fdDeriv(ETR, gammaAA, v => { gammaAA = v; }, epsGamma);
-      const vgammaBB = fdDeriv(ETR, gammaBB, v => { gammaBB = v; }, epsGamma);
-      const vgammaAB = fdDeriv(ETR, gammaAB, v => { gammaAB = v; }, epsGamma);
-      const vtauA    = fdDeriv(ETR, tauA,    v => { tauA    = v; }, epsTau);
-      const vtauB    = fdDeriv(ETR, tauB,    v => { tauB    = v; }, epsTau);
-
-      // Clamp: at low-density basis-set artifact points the reduced gradient
-      // s = √γ/(2k_F ρ) can become unphysically large (~150), making the
-      // TPSS F_x formula nearly singular and FD-derivative magnitudes blow up
-      // (10^10+ for vγ). Clamp to a generous physical bound to avoid SCF
-      // divergence — these points contribute weight·V·D ≈ tiny anyway.
-      const VMAX = 1e3;
-      const safe = (v: number) => Math.abs(v) > VMAX ? Math.sign(v) * VMAX : v;
-      return {
-        exc,
-        vrhoA: safe(vrhoA), vrhoB: safe(vrhoB),
-        vgammaAA: safe(vgammaAA), vgammaBB: safe(vgammaBB), vgammaAB: safe(vgammaAB),
-        vtauA: safe(vtauA), vtauB: safe(vtauB),
-      };
-    },
+    const xA = tpssExchange(rhoA, gAA, tA), xB = tpssExchange(rhoB, gBB, tB);
+    const c = tpssCorrelation(rhoA, rhoB, gAA, gBB, gAB, tA + tB);
+    return {
+      exc: (xA.e + xB.e + c.e) / rho,
+      vrhoA: xA.vrho + c.vrhoA, vrhoB: xB.vrho + c.vrhoB,
+      vgammaAA: xA.vgamma + c.vgammaAA, vgammaBB: xB.vgamma + c.vgammaBB, vgammaAB: c.vgammaAB,
+      vtauA: xA.vtau + c.vtau, vtauB: xB.vtau + c.vtau,
+    };
   };
+  return { name: 'TPSS', type: 'meta-GGA', exactExchangeFraction: 0, evaluate };
 }
 
 function makeB3LYP(): XCFunctional {

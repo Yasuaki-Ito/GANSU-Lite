@@ -35,7 +35,7 @@ function differentiate(
   const inp = { rhoA: 0, rhoB: 0, gammaAA: 0, gammaBB: 0, gammaAB: 0, tauA: 0, tauB: 0 };
   const energy = (x: number[]) => {
     [inp.rhoA, inp.rhoB, inp.gammaAA, inp.gammaBB, inp.gammaAB, inp.tauA, inp.tauB] = x;
-    return (f.energyPerParticle?.(inp) ?? f.evaluate(inp).exc) * (x[0] + x[1]);
+    return f.evaluate(inp).exc * (x[0] + x[1]);
   };
   const A = u[0] > RHO_MIN, B = u[1] > RHO_MIN;
   const active = [A, B, gga && A, gga && B, gga && A && B, meta && A, meta && B];
