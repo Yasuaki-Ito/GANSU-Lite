@@ -5,14 +5,12 @@
  */
 
 import { parseXYZ } from './core/parseXYZ';
-import { BasisSet } from './core/basisSet';
-import { Molecular, betaToAlphaFor } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
+import { theorySelectHTML, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
 
 // ── Scenario definitions ─────────────────────────────────────────────
 
@@ -80,26 +78,11 @@ let nOccupied = 0;
 let nBasis = 0;
 let running = false;
 let stopRequested = false;
+const calculator = new PageCalculator();
 let done = false;
 let elapsedMs = 0;
 let theoryChoice: TheoryChoice = 'HF';
 let selectedIdx = 0;
-
-// ── Basis loading ────────────────────────────────────────────────────
-
-const basisCache = new Map<string, BasisSet>();
-
-async function loadBasis(name: string): Promise<BasisSet> {
-  const cached = basisCache.get(name);
-  if (cached) return cached;
-  const url = `${import.meta.env.BASE_URL}basis/${name.toLowerCase()}.gbs`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to load basis set: ${name}`);
-  const text = await resp.text();
-  const bs = BasisSet.fromGBS(text);
-  basisCache.set(name, bs);
-  return bs;
-}
 
 // ── Main render ──────────────────────────────────────────────────────
 
@@ -172,7 +155,7 @@ function render(): void {
     render();
   });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runWalsh(); });
-  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
+  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; calculator.stop(); });
 
   // Render graph & summary if data exists
   if (data.length > 0) {
@@ -190,6 +173,7 @@ function render(): void {
 async function runWalsh(): Promise<void> {
   running = true;
   stopRequested = false;
+  calculator.begin();
   data = [];
   done = false;
   nOccupied = 0;
@@ -198,7 +182,6 @@ async function runWalsh(): Promise<void> {
 
   const scen = selectedScen;
   const startTime = performance.now();
-  const basis = await loadBasis('STO-3G');
   const angleStep = (scen.angleMax - scen.angleMin) / (scen.steps - 1);
 
   for (let i = 0; i < scen.steps; i++) {
@@ -210,26 +193,19 @@ async function runWalsh(): Promise<void> {
     try {
       const xyzStr = scen.buildXYZ(angle);
       const atoms = parseXYZ(xyzStr);
-      const betaToAlpha = betaToAlphaFor(atoms, scen.charge, scen.mult);
-      const mol = new Molecular(atoms, basis, scen.charge, betaToAlpha);
+      const r = await calculator.scf({
+        basis: 'STO-3G', atoms, charge: scen.charge, multiplicity: scen.mult, theory: theoryChoice,
+      });
+      nBasis = r.numBasis;
+      nOccupied = r.numAlpha;
 
-      if (i === 0) {
-        nBasis = mol.numBasis;
-        nOccupied = mol.numAlphaSpins;
-      }
-
-      const rhf = await buildHFOrDFT(mol, basis, theoryChoice) as RHF;
-      const totalEnergy = await rhf.solve({ eriBackend: 'js' });
-      const orbEnergies = Array.from(rhf.orbitalEnergies);
-
-      data.push({ angle, orbitalEnergies: orbEnergies, totalEnergy });
+      data.push({ angle, orbitalEnergies: r.orbitalEnergies, totalEnergy: r.energy });
 
       renderGraph();
     } catch (err) {
+      if (err instanceof Cancelled) break;
       console.error(`Error at angle ${angle}°:`, err);
     }
-
-    await new Promise<void>(r => setTimeout(r, 0));
   }
 
   elapsedMs = performance.now() - startTime;

@@ -4,21 +4,16 @@
  * Preset molecules only (safe computation times).
  */
 
-import { parseXYZ } from './core/parseXYZ';
-import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
-import type { DFTConfig } from './core/builder';
-import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
-import { computeHessianAuto, computeThermodynamics, getAtomicMass, type HessianResult, type ThermoData } from './core/hessian';
-import { computeRHFGradient } from './core/gradient';
+import { theorySelectHTML, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
+import { computeThermodynamics, type HessianResult, type ThermoData } from './core/hessian';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
-import { ANGSTROM_TO_BOHR, atomicNumberToElementName } from './core/constants';
+import { ANGSTROM_TO_BOHR } from './core/constants';
 import { ProgressTracker, type StepDef } from './ui/progressTracker';
-import { initWasm, getActiveBackend } from './core/eriWasm';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
+import type { PageEvent } from './core/pageJob';
 
 // ── Scenarios (pre-optimized geometries, guaranteed fast) ────────────
 
@@ -85,20 +80,10 @@ const SCENARIOS: FreqScenario[] = [
 let selectedScen = SCENARIOS[0];
 let optimizeGeom = true;
 let running = false;
-let stopRequested = false;
+const calculator = new PageCalculator();
 let theoryChoice: TheoryChoice = 'HF';
 let result: { hess: HessianResult; thermo: ThermoData; energy: number } | null = null;
 let elapsed = '';
-
-// ── Basis loading ────────────────────────────────────────────────────
-
-let basisSTO: BasisSet | null = null;
-async function getBasis(): Promise<BasisSet> {
-  if (basisSTO) return basisSTO;
-  const url = `${import.meta.env.BASE_URL}basis/sto-3g.gbs`;
-  basisSTO = BasisSet.fromGBS(await (await fetch(url)).text());
-  return basisSTO;
-}
 
 // ── Styles ───────────────────────────────────────────────────────────
 
@@ -236,17 +221,9 @@ function render(): void {
 
 // ── Computation ──────────────────────────────────────────────────────
 
-class Cancelled extends Error {}
-
-/** Lets a click on Cancel through, and leaves the calculation if there was one */
-async function checkCancelled(): Promise<void> {
-  await new Promise<void>(r => setTimeout(r, 0));
-  if (stopRequested) throw new Cancelled();
-}
-
 async function runAnalysis(): Promise<void> {
   running = true;
-  stopRequested = false;
+  calculator.begin();
   result = null;
   render();
 
@@ -259,9 +236,7 @@ async function runAnalysis(): Promise<void> {
     { id: 'thermo', label: 'Thermochemistry' },
   ];
 
-  const tracker = new ProgressTracker(stepDefs, () => { stopRequested = true; });
-  /** For the callbacks of a calculation: throwing there leaves it */
-  const throwIfCancelled = () => { if (stopRequested) throw new Cancelled(); };
+  const tracker = new ProgressTracker(stepDefs, () => calculator.stop());
 
   try {
     const scen = selectedScen;
@@ -269,17 +244,18 @@ async function runAnalysis(): Promise<void> {
 
     // Setup
     tracker.startStep('setup');
-    const base = (import.meta as any).env?.BASE_URL || '/';
-    await initWasm(base);
-    const wasmBackend = getActiveBackend();
-    tracker.setBackend(wasmBackend === 'wasm-simd' || wasmBackend === 'wasm' ? wasmBackend : 'js');
-    const basis = await getBasis();
-    const eriBackend = wasmBackend !== 'js' ? 'wasm' as const : 'auto' as const;
     const buildAtoms = (coords: Float64Array | number[]) => scen.atomicNumbers.map((z, i) => ({
       atomicNumber: z,
       coordinate: { x: coords[3*i], y: coords[3*i+1], z: coords[3*i+2] },
       atomIndex: i,
     }));
+    /** The settings of every calculation, at some coordinates */
+    const jobAt = (coords: Float64Array) => ({
+      basis: 'STO-3G', atoms: buildAtoms(coords), charge: scen.charge, multiplicity: 1, theory: theoryChoice,
+    });
+    const showBackend = (e: PageEvent) => {
+      if (e.type === 'backend') tracker.setBackend(e.backend === 'wasm-simd' || e.backend === 'wasm' ? e.backend : 'js');
+    };
     let curCoords = new Float64Array(scen.coords);
     tracker.completeStep('setup');
 
@@ -291,18 +267,12 @@ async function runAnalysis(): Promise<void> {
       let prevE = NaN;
       let curE = NaN;
       for (let iter = 0; iter < maxIter; iter++) {
-        const m = new Molecular(buildAtoms(curCoords), basis, scen.charge);
-        const r = await buildHFOrDFT(m, basis, theoryChoice, 'RHF') as RHF;
-        curE = await r.solve({ eriBackend, onIteration: throwIfCancelled });
-        const dftCtx = (r.xcFunctional && r.grid) ? { functional: r.xcFunctional, grid: r.grid } : undefined;
-        const g = computeRHFGradient(
-          m.primitiveShells, m.atoms, m.cgtoNormalizationFactors, m.numBasis,
-          m.numAlphaSpins, r.density, r.coefficients, r.orbitalEnergies, undefined, dftCtx,
-        ).total;
+        const r = await calculator.scf({ ...jobAt(curCoords), gradient: true }, showBackend);
+        curE = r.energy;
+        const g = r.gradient!;
         let maxF = 0;
         for (let i = 0; i < g.length; i++) maxF = Math.max(maxF, Math.abs(g[i]));
         tracker.updateStep('geomopt', `iter ${iter+1}  E=${curE.toFixed(6)}  |F|=${maxF.toExponential(2)}`);
-        await checkCancelled();
         if (maxF < tol) break;
         // Armijo backtracking
         let alpha = 0.5;
@@ -311,9 +281,7 @@ async function runAnalysis(): Promise<void> {
         for (let trial = 0; trial < 5; trial++) {
           const trialCoords = new Float64Array(curCoords.length);
           for (let i = 0; i < curCoords.length; i++) trialCoords[i] = curCoords[i] - alpha * g[i];
-          const mt = new Molecular(buildAtoms(trialCoords), basis, scen.charge);
-          const rt = await buildHFOrDFT(mt, basis, theoryChoice, 'RHF') as RHF;
-          const eT = await rt.solve({ eriBackend, onIteration: throwIfCancelled });
+          const { energy: eT } = await calculator.scf(jobAt(trialCoords));
           if (eT <= curE + 1e-4 * alpha * dirGrad) {
             curCoords = trialCoords;
             accepted = true;
@@ -328,38 +296,25 @@ async function runAnalysis(): Promise<void> {
       tracker.completeStep('geomopt', `E=${curE.toFixed(6)} Eh`);
     }
 
-    const mol = new Molecular(buildAtoms(curCoords), basis, scen.charge);
-    const rhf = await buildHFOrDFT(mol, basis, theoryChoice, 'RHF') as RHF;
-
     // SCF (final, at optimised geometry)
     tracker.startStep('scf');
-    const energy = await rhf.solve({
-      eriBackend,
-      onIteration: (_iter, _e, de) => {
-        throwIfCancelled();
-        tracker.updateStep('scf', `dE = ${de.toExponential(2)}`);
-      },
+    const { energy } = await calculator.scf(jobAt(curCoords), e => {
+      showBackend(e);
+      if (e.type === 'iteration') tracker.updateStep('scf', `dE = ${e.deltaE.toExponential(2)}`);
     });
     tracker.completeStep('scf', `E = ${energy.toFixed(8)} Eh`);
-    await checkCancelled();
 
     // Hessian (numerical via FD of analytic gradient; pass dftConfig if DFT chosen)
     tracker.startStep('hessian');
     const refCoords = curCoords;
-    const hessDftConfig: DFTConfig | undefined = (theoryChoice === 'HF')
-      ? undefined
-      : { functional: theoryChoice, gridLevel: 'medium' };
-    const hess = await computeHessianAuto(
-      scen.atomicNumbers, refCoords, basis, scen.charge, 5e-4,
-      (msg) => { throwIfCancelled(); tracker.updateStep('hessian', msg); },
-      hessDftConfig,
-    );
-    await checkCancelled();
+    const hess = await calculator.hessian(jobAt(refCoords), e => {
+      if (e.type === 'progress') tracker.updateStep('hessian', e.message);
+    });
     tracker.completeStep('hessian');
 
     // Vibrational analysis
     tracker.startStep('freq');
-    // frequencies already computed inside computeHessianAuto
+    // frequencies already computed with the Hessian
     const nVib = hess.frequencies.filter(f => f !== 0).length;
     tracker.completeStep('freq', `${nVib} modes`);
 

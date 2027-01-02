@@ -1,23 +1,19 @@
 /**
  * GANSU Lite — Geometry Optimization demo page.
  * Algorithms: SD, CG (FR/PR/HS/DY), Quasi-Newton (BFGS/DFP/SR1), GDIIS
- * With Armijo backtracking line search and translation/rotation projection.
+ * With translation/rotation projection.
  */
 
 import { parseXYZ } from './core/parseXYZ';
 import { atomicNumberToElementName, BOHR_TO_ANGSTROM } from './core/constants';
-import { BasisSet } from './core/basisSet';
-import { Molecular } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
-import { computeRHFGradient } from './core/gradient';
+import { theorySelectHTML, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 // Hessian import kept for potential future use
 // import { computeNumericalHessian, jacobiEigen as jacobiEigenLocal } from './core/hessian';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
-import { initWasm, getActiveBackend } from './core/eriWasm';
 import { renderHeader } from './ui/nav';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
 import { createGeomOptViewer, type GeomOptViewer } from './ui/moleculeViewer3D';
 
 // ── Scenario definitions ─────────────────────────────────────────────
@@ -86,19 +82,7 @@ let elapsedMs = 0, maxIter = 50, selectedIdx = 0;
 let theoryChoice: TheoryChoice = 'HF';
 const forceThreshold = 4.5e-4;
 let geomViewer: GeomOptViewer | null = null;
-let eriOpt: 'wasm' | 'auto' = 'auto';
-
-// ── Basis loading ────────────────────────────────────────────────────
-
-const basisCache = new Map<string, BasisSet>();
-async function loadBasis(name: string): Promise<BasisSet> {
-  const c = basisCache.get(name);
-  if (c) return c;
-  const url = `${import.meta.env.BASE_URL}basis/${name.toLowerCase()}.gbs`;
-  const bs = BasisSet.fromGBS(await (await fetch(url)).text());
-  basisCache.set(name, bs);
-  return bs;
-}
+const calculator = new PageCalculator();
 
 // ── Translation & Rotation Projection ────────────────────────────────
 
@@ -155,52 +139,6 @@ function projectTR(grad: Float64Array, coords: Float64Array, nAtom: number): voi
     for (let i = 0; i < n; i++) dot += grad[i] * b[i];
     for (let i = 0; i < n; i++) grad[i] -= dot * b[i];
   }
-}
-
-// ── Armijo backtracking line search ──────────────────────────────────
-
-async function armijoLineSearch(
-  coords: Float64Array, dir: Float64Array, energy: number, grad: Float64Array,
-  atomicNumbers: number[], basis: BasisSet, charge: number,
-  initialStep: number,
-  theory: TheoryChoice,
-): Promise<{ coords: Float64Array; energy: number; grad: Float64Array; step: number }> {
-  const n = coords.length;
-  const c1 = 1e-4; // sufficient decrease parameter
-  let dirGrad = 0;
-  for (let i = 0; i < n; i++) dirGrad += dir[i] * grad[i];
-  if (dirGrad >= 0) dirGrad = -1e-8; // safety: ensure descent
-
-  let alpha = initialStep;
-  for (let trial = 0; trial < 6; trial++) {
-    const newCoords = new Float64Array(n);
-    for (let i = 0; i < n; i++) newCoords[i] = coords[i] + alpha * dir[i];
-
-    const atoms = atomicNumbers.map((z, i) => ({
-      atomicNumber: z,
-      coordinate: { x: newCoords[3*i], y: newCoords[3*i+1], z: newCoords[3*i+2] },
-      atomIndex: i,
-    }));
-    const mol = new Molecular(atoms, basis, charge);
-    const rhf = await buildHFOrDFT(mol, basis, theory, 'RHF') as RHF;
-    const newEnergy = await rhf.solve({ eriBackend: eriOpt });
-
-    if (newEnergy <= energy + c1 * alpha * dirGrad) {
-      // Armijo condition satisfied — compute gradient at accepted point
-      const nocc = mol.numAlphaSpins;
-      const dftCtx = (rhf.xcFunctional && rhf.grid) ? { functional: rhf.xcFunctional, grid: rhf.grid } : undefined;
-      const gr = computeRHFGradient(mol.primitiveShells, mol.atoms, mol.cgtoNormalizationFactors,
-        mol.numBasis, nocc, rhf.density, rhf.coefficients, rhf.orbitalEnergies, undefined, dftCtx);
-      projectTR(gr.total, newCoords, atomicNumbers.length);
-      return { coords: newCoords, energy: newEnergy, grad: gr.total, step: alpha };
-    }
-    alpha *= 0.5;
-    await new Promise<void>(r => setTimeout(r, 0));
-  }
-  // Fallback: accept last trial
-  const newCoords = new Float64Array(n);
-  for (let i = 0; i < n; i++) newCoords[i] = coords[i] + alpha * dir[i];
-  return { coords: newCoords, energy, grad, step: alpha };
 }
 
 // ── Conjugate Gradient beta formulas ─────────────────────────────────
@@ -348,16 +286,12 @@ function clearRun(): void {
 async function runOptimization(): Promise<void> {
   clearRun();
   running = true; stopRequested = false;
+  calculator.begin();
   gdiisHistory.length = 0;
   render();
 
   const scen = selectedScen;
   const startTime = performance.now();
-  const base = (import.meta as any).env?.BASE_URL || '/';
-  await initWasm(base);
-  const _backend = getActiveBackend();
-  eriOpt = _backend !== 'js' ? 'wasm' : 'auto';
-  const basis = await loadBasis(scen.basisName);
   const initAtoms = parseXYZ(scen.xyz);
   const nAtom = initAtoms.length;
   const n = 3 * nAtom;
@@ -387,14 +321,17 @@ async function runOptimization(): Promise<void> {
       coordinate: { x: coords[3*i], y: coords[3*i+1], z: coords[3*i+2] },
       atomIndex: i,
     }));
-    const mol = new Molecular(atoms, basis, scen.charge);
-    const rhf = await buildHFOrDFT(mol, basis, theoryChoice, 'RHF') as RHF;
-    const energy = await rhf.solve({ eriBackend: eriOpt });
-    const nocc = mol.numAlphaSpins;
-    const dftCtx = (rhf.xcFunctional && rhf.grid) ? { functional: rhf.xcFunctional, grid: rhf.grid } : undefined;
-    const gResult = computeRHFGradient(mol.primitiveShells, mol.atoms, mol.cgtoNormalizationFactors,
-      mol.numBasis, nocc, rhf.density, rhf.coefficients, rhf.orbitalEnergies, undefined, dftCtx);
-    const grad = gResult.total;
+    let energy: number, grad: Float64Array;
+    try {
+      const r = await calculator.scf({
+        basis: scen.basisName, atoms, charge: scen.charge, multiplicity: 1, theory: theoryChoice, gradient: true,
+      });
+      energy = r.energy;
+      grad = r.gradient!;
+    } catch (err) {
+      if (!(err instanceof Cancelled)) console.error('Geometry optimization error:', err);
+      break;
+    }
 
     // Project out translation & rotation
     projectTR(grad, coords as Float64Array, nAtom);
@@ -702,7 +639,7 @@ function render(): void {
   root.querySelector('#run-btn')!.addEventListener('click', () => {
     if (!running) { maxIter = +(root.querySelector<HTMLInputElement>('#max-iter')?.value ?? 50); runOptimization(); }
   });
-  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
+  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; calculator.stop(); });
 
   if (steps.length > 0) { renderGraphs(); renderSummary(); setupSlider(); renderMolVis(); }
 }

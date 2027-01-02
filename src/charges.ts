@@ -5,17 +5,14 @@
  */
 
 import { parseXYZ } from './core/parseXYZ';
-import { BasisSet } from './core/basisSet';
-import { Molecular, betaToAlphaFor } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
-import { computeMullikenCharges, computeDipoleMoment } from './core/properties';
+import { theorySelectHTML, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import type { DipoleMoment } from './core/properties';
 import { atomicNumberToElementName, BOHR_TO_ANGSTROM } from './core/constants';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
 import { renderChargeViewer } from './ui/moleculeViewer3D';
 
 // ── Molecule definitions ─────────────────────────────────────────────
@@ -171,26 +168,11 @@ let selectedMol = MOLECULES[0];
 let results = new Map<string, ChargeResult>();
 let running = false;
 let stopRequested = false;
+const calculator = new PageCalculator();
 let runAllMode = false;
 let runAllProgress = 0;
 let theoryChoice: TheoryChoice = 'HF';
 
-
-// ── Basis loading ────────────────────────────────────────────────────
-
-const basisCache = new Map<string, BasisSet>();
-
-async function loadBasis(name: string): Promise<BasisSet> {
-  const cached = basisCache.get(name);
-  if (cached) return cached;
-  const url = `${import.meta.env.BASE_URL}basis/${name.toLowerCase()}.gbs`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to load basis set: ${name}`);
-  const text = await resp.text();
-  const bs = BasisSet.fromGBS(text);
-  basisCache.set(name, bs);
-  return bs;
-}
 
 // ── Main render ──────────────────────────────────────────────────────
 
@@ -283,7 +265,7 @@ function render(): void {
   });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runSingle(selectedMol); });
   root.querySelector('#run-all-btn')!.addEventListener('click', () => { if (!running) runAll(); });
-  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
+  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; calculator.stop(); });
 
   if (hasResult) {
     renderMolVis(results.get(selectedMol.id)!);
@@ -298,22 +280,14 @@ function render(): void {
 // ── Computation ──────────────────────────────────────────────────────
 
 async function computeMol(mol: MolDef): Promise<ChargeResult> {
-  const basis = await loadBasis('STO-3G');
   const atoms = parseXYZ(mol.xyz);
-  const betaToAlpha = betaToAlphaFor(atoms, mol.charge, mol.mult);
-  const molecular = new Molecular(atoms, basis, mol.charge, betaToAlpha);
-
-  const t0 = performance.now();
-  const rhf = await buildHFOrDFT(molecular, basis, theoryChoice) as RHF;
-  await rhf.solve({ eriBackend: 'js' });
-  const timeMs = performance.now() - t0;
-
-  const charges = computeMullikenCharges(rhf.density, rhf.overlap, molecular.atoms, molecular.atomToBasisRange);
-  const dipole = computeDipoleMoment(rhf.density, molecular.atoms, molecular.primitiveShells, molecular.cgtoNormalizationFactors, molecular.numBasis);
+  const { charges, dipole, timeMs } = await calculator.scf({
+    basis: 'STO-3G', atoms, charge: mol.charge, multiplicity: mol.mult, theory: theoryChoice,
+  });
 
   const atomSymbols: string[] = [];
   const atomCoords: { x: number; y: number; z: number }[] = [];
-  for (const a of molecular.atoms) {
+  for (const a of atoms) {
     atomSymbols.push(atomicNumberToElementName(a.atomicNumber));
     atomCoords.push({
       x: a.coordinate.x * BOHR_TO_ANGSTROM,
@@ -322,19 +296,20 @@ async function computeMol(mol: MolDef): Promise<ChargeResult> {
     });
   }
 
-  return { molId: mol.id, charges: Array.from(charges), dipole, atomSymbols, atomCoords, timeMs };
+  return { molId: mol.id, charges, dipole, atomSymbols, atomCoords, timeMs };
 }
 
 async function runSingle(mol: MolDef): Promise<void> {
   running = true;
   runAllMode = false;
+  calculator.begin();
   render();
 
   try {
     const result = await computeMol(mol);
     results.set(mol.id, result);
   } catch (err) {
-    console.error('Charge computation error:', err);
+    if (!(err instanceof Cancelled)) console.error('Charge computation error:', err);
   }
 
   running = false;
@@ -345,6 +320,7 @@ async function runAll(): Promise<void> {
   running = true;
   runAllMode = true;
   stopRequested = false;
+  calculator.begin();
   runAllProgress = 0;
   render();
 
@@ -359,10 +335,8 @@ async function runAll(): Promise<void> {
       const result = await computeMol(mol);
       results.set(mol.id, result);
     } catch (err) {
-      console.error(`Error computing ${mol.id}:`, err);
+      if (!(err instanceof Cancelled)) console.error(`Error computing ${mol.id}:`, err);
     }
-
-    await new Promise<void>(r => setTimeout(r, 0));
   }
 
   running = false;

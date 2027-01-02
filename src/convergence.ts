@@ -5,14 +5,12 @@
  */
 
 import { parseXYZ } from './core/parseXYZ';
-import { BasisSet } from './core/basisSet';
-import { Molecular, betaToAlphaFor } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
+import { theorySelectHTML, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
 import { escapeHtml } from './ui/escapeHtml';
 
 // ── Molecule definitions ─────────────────────────────────────────────
@@ -94,25 +92,10 @@ let selectedMol = MOLECULES[0];
 let results: ConvPoint[] = [];
 let running = false;
 let stopRequested = false;
+const calculator = new PageCalculator();
 let done = false;
 let elapsedMs = 0;
 let theoryChoice: TheoryChoice = 'HF';
-
-// ── Basis loading ────────────────────────────────────────────────────
-
-const basisCache = new Map<string, BasisSet>();
-
-async function loadBasis(name: string): Promise<BasisSet> {
-  const cached = basisCache.get(name);
-  if (cached) return cached;
-  const url = `${import.meta.env.BASE_URL}basis/${name.toLowerCase()}.gbs`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to load basis set: ${name}`);
-  const text = await resp.text();
-  const bs = BasisSet.fromGBS(text);
-  basisCache.set(name, bs);
-  return bs;
-}
 
 // ── Main render ──────────────────────────────────────────────────────
 
@@ -183,7 +166,7 @@ function render(): void {
     render();
   });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runConvergence(); });
-  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
+  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; calculator.stop(); });
 
   // Render graph & table if data exists
   if (results.length > 0) {
@@ -197,13 +180,13 @@ function render(): void {
 async function runConvergence(): Promise<void> {
   running = true;
   stopRequested = false;
+  calculator.begin();
   results = [];
   done = false;
   render();
 
   const startTime = performance.now();
   const atoms = parseXYZ(selectedMol.xyz);
-  const betaToAlpha = betaToAlphaFor(atoms, selectedMol.charge, selectedMol.mult);
 
   const isDFT = theoryChoice !== 'HF';
   for (let i = 0; i < BASIS_LIST.length; i++) {
@@ -218,18 +201,15 @@ async function runConvergence(): Promise<void> {
     updateProgress(basisName, i, BASIS_LIST.length);
 
     try {
-      const t0 = performance.now();
-      const basis = await loadBasis(basisName);
-      const mol = new Molecular(atoms, basis, selectedMol.charge, betaToAlpha);
-      const rhf = await buildHFOrDFT(mol, basis, theoryChoice) as RHF;
-      const energy = await rhf.solve({ eriBackend: 'js' });
-      const timeMs = performance.now() - t0;
+      const { energy, numSpherical, timeMs } = await calculator.scf({
+        basis: basisName, atoms, charge: selectedMol.charge, multiplicity: selectedMol.mult, theory: theoryChoice,
+      });
 
       results.push({
         basis: basisName,
         // Functions in the variational basis: with pure d/f this is the spherical
         // count, which is what the basis set's size is quoted as in the literature.
-        nbasis: mol.numSpherical,
+        nbasis: numSpherical,
         energy,
         timeMs,
       });
@@ -237,12 +217,11 @@ async function runConvergence(): Promise<void> {
       renderGraph();
       renderTable();
     } catch (err) {
+      if (err instanceof Cancelled) break;
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`Error computing ${basisName}:`, err);
       results.push({ basis: basisName, nbasis: 0, energy: NaN, timeMs: 0, error: msg });
     }
-
-    await new Promise<void>(r => setTimeout(r, 0));
   }
 
   elapsedMs = performance.now() - startTime;

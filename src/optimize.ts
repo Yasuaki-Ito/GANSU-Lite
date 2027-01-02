@@ -5,16 +5,13 @@
  */
 
 import { parseXYZ } from './core/parseXYZ';
-import { BasisSet } from './core/basisSet';
-import { Molecular, betaToAlphaFor, countElectrons, isMultiplicityPossible } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
-import { RHF } from './core/rhf';
-import { UHF } from './core/uhf';
-import { Matrix } from './linalg/matrix';
+import { countElectrons, isMultiplicityPossible } from './core/molecular';
+import { theorySelectHTML, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
+import { Cancelled, PageCalculator } from './ui/pageCalculator';
 import { showDualPeriodicTable, COVALENT_RADII } from './ui/periodicTable';
 
 // ── Scenario definitions ─────────────────────────────────────────────
@@ -306,6 +303,7 @@ let paramMax = selectedScenario.defaultMax;
 let paramSteps = selectedScenario.defaultSteps;
 let running = false;
 let stopRequested = false;
+const calculator = new PageCalculator();
 let scanResults: ScanPoint[] = [];
 let scanDone = false;
 let scanElapsedMs = 0;
@@ -336,22 +334,6 @@ function buildCustomScenario(a: { symbol: string; z: number }, b: { symbol: stri
     generateXYZ: (r: number) =>
       `2\n${label} R=${r.toFixed(3)}\n${a.symbol}  0.0  0.0  0.0\n${b.symbol}  0.0  0.0  ${r.toFixed(6)}`,
   };
-}
-
-// ── Basis set cache ──────────────────────────────────────────────────
-
-const basisCache = new Map<string, BasisSet>();
-
-async function loadBasis(name: string): Promise<BasisSet> {
-  const cached = basisCache.get(name);
-  if (cached) return cached;
-  const url = `${import.meta.env.BASE_URL}basis/${name.toLowerCase()}.gbs`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Failed to load basis set: ${name}`);
-  const text = await resp.text();
-  const bs = BasisSet.fromGBS(text);
-  basisCache.set(name, bs);
-  return bs;
 }
 
 // ── Series colors ────────────────────────────────────────────────────
@@ -611,7 +593,7 @@ function render(): void {
     render();  // refresh RHF/UHF button labels with new theory prefix
   });
   root.querySelector('#run-btn')!.addEventListener('click', runScan);
-  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
+  root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; calculator.stop(); });
   root.querySelector<HTMLInputElement>('#param-min')!.addEventListener('change', (e) => {
     paramMin = parseFloat((e.target as HTMLInputElement).value);
   });
@@ -662,6 +644,7 @@ async function runScan(): Promise<void> {
   }
   running = true;
   stopRequested = false;
+  calculator.begin();
   scanResults = [];
   scanDone = false;
   render();
@@ -672,15 +655,15 @@ async function runScan(): Promise<void> {
     values.push(paramMin + (paramMax - paramMin) * i / steps);
   }
 
-  const betaToAlpha = betaToAlphaFor(probe, charge, multiplicity);
   const startTime = performance.now();
 
   const totalPoints = (enableRHF ? values.length : 0) + (enableUHF ? values.length : 0);
   let completedPoints = 0;
 
   try {
-    const basis = await loadBasis(selectedBasis);
-    let prevRHFDensity: Matrix | null = null;
+    // Each point starts from the density of the one before
+    const settings = { basis: selectedBasis, charge, multiplicity, theory: theoryChoice };
+    let rhfDensity: Float64Array[] | undefined;
 
     // ── Pass 1: RHF (forward: small R → large R) ──
     if (enableRHF) {
@@ -689,13 +672,10 @@ async function runScan(): Promise<void> {
 
         const param = values[i];
         const atoms = parseXYZ(selectedScenario.generateXYZ(param));
-        const mol = new Molecular(atoms, basis, charge, betaToAlpha);
-        const rhf = await buildHFOrDFT(mol, basis, theoryChoice, 'RHF') as RHF;
-        if (prevRHFDensity) rhf.setInitialDensityGuess(prevRHFDensity);
-        const rhfEnergy = await rhf.solve({ eriBackend: 'js' });
-        prevRHFDensity = rhf.density.clone();
+        const rhf = await calculator.scf({ ...settings, atoms, initialDensity: rhfDensity });
+        rhfDensity = rhf.density;
 
-        scanResults.push({ param, rhf: rhfEnergy });
+        scanResults.push({ param, rhf: rhf.energy });
         completedPoints++;
         updateProgress(completedPoints, totalPoints);
         renderGraph(scanResults, false);
@@ -704,7 +684,6 @@ async function runScan(): Promise<void> {
           if (enableUHF) entries.push({ param: (paramMin + paramMax) / 2, label: theoryMethodLabel(theoryChoice, false), color: getSeriesColor('uhf') });
           updateMolVis(entries);
         }
-        await new Promise<void>(r => setTimeout(r, 0));
       }
     } else {
       // Prepare empty results for UHF-only mode
@@ -715,8 +694,7 @@ async function runScan(): Promise<void> {
     // Forward like RHF: the SCF checks its own stability and leaves an RHF-like saddle
     // point by itself, so no broken-symmetry guess is needed.
     if (enableUHF && !stopRequested) {
-      let prevUHFAlpha: Matrix | null = null;
-      let prevUHFBeta: Matrix | null = null;
+      let uhfDensity: Float64Array[] | undefined;
 
       for (let i = 0; i < values.length; i++) {
         if (stopRequested) break;
@@ -725,27 +703,16 @@ async function runScan(): Promise<void> {
         const atoms = parseXYZ(selectedScenario.generateXYZ(param));
 
         try {
-          const mol = new Molecular(atoms, basis, charge, betaToAlpha);
-          const uhf = await buildHFOrDFT(mol, basis, theoryChoice, 'UHF') as UHF;
+          const uhf = await calculator.scf({ ...settings, method: 'UHF', atoms, initialDensity: uhfDensity });
 
-          if (prevUHFAlpha && prevUHFBeta) {
-            uhf.setInitialDensityGuessAlphaBeta(prevUHFAlpha, prevUHFBeta);
-          }
-
-          let lastDeltaE = Infinity;
-          const uhfEnergy = await uhf.solve({
-            eriBackend: 'js',
-            onIteration: (_iter, _e, dE) => { lastDeltaE = Math.abs(dE); },
-          });
-
-          if (lastDeltaE < 1e-6) {
-            prevUHFAlpha = uhf.densityAlphaMatrix.clone();
-            prevUHFBeta = uhf.densityBetaMatrix.clone();
-            scanResults[i].uhf = uhfEnergy;
+          if (uhf.lastDeltaE < 1e-6) {
+            uhfDensity = uhf.density;
+            scanResults[i].uhf = uhf.energy;
           } else {
-            console.warn(`UHF not converged at param=${param}, deltaE=${lastDeltaE}`);
+            console.warn(`UHF not converged at param=${param}, deltaE=${uhf.lastDeltaE}`);
           }
         } catch (err) {
+          if (err instanceof Cancelled) break;
           console.warn('UHF error at param', param, err);
         }
 
@@ -762,11 +729,10 @@ async function runScan(): Promise<void> {
           entries.push({ param, label: theoryMethodLabel(theoryChoice, false), color: getSeriesColor('uhf') });
           updateMolVis(entries);
         }
-        await new Promise<void>(r => setTimeout(r, 0));
       }
     }
   } catch (err) {
-    console.error('Scan error:', err);
+    if (!(err instanceof Cancelled)) console.error('Scan error:', err);
   }
 
   scanElapsedMs = performance.now() - startTime;
