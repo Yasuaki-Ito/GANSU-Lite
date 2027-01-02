@@ -5,7 +5,7 @@
  */
 
 import { parseXYZ } from './core/parseXYZ';
-import { atomicNumberToElementName } from './core/constants';
+import { atomicNumberToElementName, BOHR_TO_ANGSTROM } from './core/constants';
 import { BasisSet } from './core/basisSet';
 import { Molecular } from './core/molecular';
 import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
@@ -719,15 +719,14 @@ function renderSummary(): void {
   const d = (k: string, v: string) => `<tr><td style="color:var(--color-text-dim)">${k}</td><td>${v}</td></tr>`;
 
   // Format XYZ block (Bohr → Angstrom)
-  const BOHR_TO_ANG = 0.529177210903;
   const atomNums = parseXYZ(selectedScen.xyz).map(a => a.atomicNumber);
   const fmtXYZ = (coords: number[]): string => {
     const lines: string[] = [];
     for (let i = 0; i < atomNums.length; i++) {
       const sym = atomicNumberToElementName(atomNums[i]);
-      const x = (coords[3*i]   * BOHR_TO_ANG).toFixed(6).padStart(11);
-      const y = (coords[3*i+1] * BOHR_TO_ANG).toFixed(6).padStart(11);
-      const z = (coords[3*i+2] * BOHR_TO_ANG).toFixed(6).padStart(11);
+      const x = (coords[3*i]   * BOHR_TO_ANGSTROM).toFixed(6).padStart(11);
+      const y = (coords[3*i+1] * BOHR_TO_ANGSTROM).toFixed(6).padStart(11);
+      const z = (coords[3*i+2] * BOHR_TO_ANGSTROM).toFixed(6).padStart(11);
       lines.push(`${sym.padEnd(2)}${x}${y}${z}`);
     }
     return lines.join('\n');

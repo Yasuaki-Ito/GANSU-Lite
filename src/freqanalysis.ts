@@ -16,7 +16,7 @@ import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
-import { atomicNumberToElementName } from './core/constants';
+import { ANGSTROM_TO_BOHR, atomicNumberToElementName } from './core/constants';
 import { ProgressTracker, type StepDef } from './ui/progressTracker';
 import { initWasm, getActiveBackend } from './core/eriWasm';
 
@@ -32,7 +32,7 @@ interface FreqScenario {
   estTime: string;        // display estimate
 }
 
-const B = 1.8897259886;
+const B = ANGSTROM_TO_BOHR;
 const SCENARIOS: FreqScenario[] = [
   // ── Diatomics ──
   { id: 'h2', label: 'H\u2082', desc: 'R\u2091=0.712\u00c5, homonuclear',

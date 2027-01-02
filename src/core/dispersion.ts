@@ -20,12 +20,10 @@
  */
 
 import type { Atom } from './types';
+import { ANGSTROM_TO_BOHR } from './constants';
 
 /** Conversion factor: 1 J·nm⁶/mol = 17.34528 Eh·Bohr⁶ (atomic units). */
 const C6_JNM6MOL_TO_AU = 17.34528;
-
-/** Bohr / Angstrom conversion (Å → Bohr). */
-const ANG_TO_BOHR = 1.8897259886;
 
 /** Damping steepness coefficient (Grimme 2006). */
 const D2_DAMP_D = 20.0;
@@ -157,7 +155,7 @@ export function computeD2Dispersion(
 
   const sum = sumOverPairs(atoms, (Za, Zb, C6ab, r) => {
     // R0 combination: sum of vdW radii (in Bohr for damping comparison)
-    const Rr = (D2_R0_ANG[Za] + D2_R0_ANG[Zb]) * ANG_TO_BOHR;
+    const Rr = (D2_R0_ANG[Za] + D2_R0_ANG[Zb]) * ANGSTROM_TO_BOHR;
     let f: number, df: number, d2f: number;
     if (isWB97XD) {
       f = 1 / (1 + 6 * Math.pow(Rr / r, 12));

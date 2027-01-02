@@ -1,8 +1,8 @@
 /** Physical constants, element maps, angular momentums — mirroring GANSU types.hpp + parameters.h */
 
-// Unit conversions
-export const ANGSTROM_TO_BOHR = 1.8897259886;
+// Unit conversions (CODATA 2018), exact reciprocals: a round trip must not move an atom
 export const BOHR_TO_ANGSTROM = 0.529177210903;
+export const ANGSTROM_TO_BOHR = 1 / BOHR_TO_ANGSTROM;
 
 export function angstromToBohr(a: number): number {
   return a * ANGSTROM_TO_BOHR;
