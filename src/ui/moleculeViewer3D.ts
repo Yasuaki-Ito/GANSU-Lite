@@ -74,6 +74,69 @@ function detectBonds(positions: Vec3[], atomicNumbers: number[]): Bond[] {
 const sphereGeo = new THREE.SphereGeometry(1, 24, 16);
 const cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
 
+/** Free the GPU resources of everything below an object. The shared geometries go too, as each
+ *  renderer that used them hangs on them until then; one still in use is uploaded again. */
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse(obj => {
+    const { geometry, material } = obj as Partial<THREE.Mesh>;
+    geometry?.dispose();
+    for (const mat of material ? [material].flat() : []) {
+      (mat as THREE.SpriteMaterial).map?.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+/** Viewers that still hold a WebGL context, of which a browser allows only about 16 */
+const liveViewers = new Set<{ wrapper: HTMLElement; dispose: () => void }>();
+
+/** Keep the canvas as large as its wrapper, redraw when the theme changes, and free everything
+ *  once the wrapper has left the page. */
+function manageViewer(
+  wrapper: HTMLElement, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
+  onDispose?: () => void,
+): void {
+  // A viewer removed before it was ever laid out gets no resize event
+  for (const v of [...liveViewers]) if (!v.wrapper.isConnected) v.dispose();
+
+  function updateBackground() {
+    scene.background = new THREE.Color(isDark() ? 0x1e1e2e : 0xeef1f5);
+  }
+  updateBackground();
+  const themeObserver = new MutationObserver(() => {
+    updateBackground();
+    renderer.render(scene, camera);
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  const viewer = {
+    wrapper,
+    dispose() {
+      if (!liveViewers.delete(viewer)) return;
+      resizeObserver.disconnect();
+      themeObserver.disconnect();
+      onDispose?.();
+      disposeTree(scene);
+      renderer.dispose();
+      renderer.forceContextLoss(); // dispose() leaves the context to the garbage collector
+    },
+  };
+  // Removal counts as a resize to zero
+  const resizeObserver = new ResizeObserver(() => {
+    if (!wrapper.isConnected) {
+      viewer.dispose();
+      return;
+    }
+    const w = wrapper.clientWidth;
+    if (w > 0) {
+      renderer.setSize(w, w);
+      renderer.render(scene, camera);
+    }
+  });
+  resizeObserver.observe(wrapper);
+  liveViewers.add(viewer);
+}
+
 /** Create a text sprite using Canvas2D → Texture. */
 function makeTextSprite(text: string, color = '#ffffff'): THREE.Sprite {
   const canvas = document.createElement('canvas');
@@ -183,16 +246,6 @@ function createViewer(
   const rotRBtn = controls.querySelector<HTMLButtonElement>('#mol-rot-r')!;
   const rotUBtn = controls.querySelector<HTMLButtonElement>('#mol-rot-u')!;
   const rotDBtn = controls.querySelector<HTMLButtonElement>('#mol-rot-d')!;
-
-  // Resize renderer to match wrapper
-  const ro = new ResizeObserver(() => {
-    const w = wrapper.clientWidth;
-    if (w > 0) {
-      renderer.setSize(w, w);
-      renderer.render(scene, camera);
-    }
-  });
-  ro.observe(wrapper);
 
   // Lighting — bright enough to see colors clearly
   scene.add(new THREE.AmbientLight(0xffffff, 1.2));
@@ -338,16 +391,11 @@ function createViewer(
   initQ.setFromEuler(new THREE.Euler(-0.35, 0.52, 0, 'YXZ'));
   molGroup.quaternion.copy(initQ);
 
-  // Theme
-  function updateBackground() {
-    scene.background = new THREE.Color(isDark() ? 0x1e1e2e : 0xeef1f5);
-  }
-  updateBackground();
-
   // Render loop
   let autoRotH = 0; // horizontal (left/right around Y)
   let autoRotV = 0; // vertical (up/down around X)
   let animId = 0;
+  manageViewer(wrapper, renderer, scene, camera, () => cancelAnimationFrame(animId));
 
   const _worldY = new THREE.Vector3(0, 1, 0);
   const _worldX = new THREE.Vector3(1, 0, 0);
@@ -469,10 +517,6 @@ function createViewer(
   } else {
     setAutoRotH(1);          // default: auto-rotate right
   }
-
-  // Theme change
-  const observer = new MutationObserver(() => { updateBackground(); requestRender(); });
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 }
 
 /** Render viewer from Atom[] (coordinates in Bohr) */
@@ -596,22 +640,12 @@ export function createGeomOptViewer(
   wrapper.appendChild(canvas);
   container.appendChild(wrapper);
 
-  const ro = new ResizeObserver(() => {
-    const w = wrapper.clientWidth;
-    if (w > 0) { renderer.setSize(w, w); renderer.render(scene, camera); }
-  });
-  ro.observe(wrapper);
+  manageViewer(wrapper, renderer, scene, camera);
 
   // Lighting
   scene.add(new THREE.AmbientLight(0xffffff, 1.2));
   const dl1 = new THREE.DirectionalLight(0xffffff, 1.0); dl1.position.set(2, 3, 4); scene.add(dl1);
   const dl2 = new THREE.DirectionalLight(0xffffff, 0.6); dl2.position.set(-2, -1, -2); scene.add(dl2);
-
-  // Background
-  function updateBg() { scene.background = new THREE.Color(isDark() ? 0x1e1e2e : 0xeef1f5); }
-  updateBg();
-  const themeObs = new MutationObserver(() => { updateBg(); renderer.render(scene, camera); });
-  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   // Molecule group — replaced on each update
   let molGroup = new THREE.Group();
@@ -683,6 +717,7 @@ export function createGeomOptViewer(
     // Remove old molecule content, keep quaternion
     const savedQ = molGroup.quaternion.clone();
     scene.remove(molGroup);
+    disposeTree(molGroup);
     molGroup = new THREE.Group();
     molGroup.quaternion.copy(savedQ);
     scene.add(molGroup);
