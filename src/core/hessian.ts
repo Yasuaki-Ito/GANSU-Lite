@@ -1,6 +1,7 @@
 /** Numerical Hessian (via finite differences of analytic gradient)
  *  and harmonic vibrational frequency analysis. */
 
+import { rotationalSymmetryNumber } from './symmetryNumber';
 import type { Atom, PrimitiveShell } from './types';
 import { Molecular } from './molecular';
 import { BasisSet } from './basisSet';
@@ -50,6 +51,7 @@ export interface ThermoData {
   S_tot: number;          // cal/(mol·K) total entropy
   S_trans: number;        // translational entropy
   S_rot: number;          // rotational entropy
+  symmetryNumber: number; // rotational symmetry number σ
   S_vib: number;          // vibrational entropy
   S_elec: number;         // electronic entropy
   Cv_tot: number;         // cal/(mol·K) heat capacity
@@ -493,18 +495,19 @@ export function computeThermodynamics(
   // Compute principal moments of inertia
   let cx = 0, cy = 0, cz = 0;
   for (let i = 0; i < nAtom; i++) {
-    const m = masses[i] * AMU_TO_KG;
+    const m = masses[i];
     cx += m * coords[3 * i]; cy += m * coords[3 * i + 1]; cz += m * coords[3 * i + 2];
   }
-  cx /= totalMass_kg; cy /= totalMass_kg; cz /= totalMass_kg;
+  cx /= totalMass; cy /= totalMass; cz /= totalMass;
 
-  // Inertia tensor (in kg·m²), coords in bohr → convert to m
+  // Inertia tensor in amu·bohr²: in kg·m² (~1e-47) jacobiEigen would take every
+  // off-diagonal element for zero and leave the tensor undiagonalized
   const I = [0, 0, 0, 0, 0, 0, 0, 0, 0]; // 3×3
   for (let i = 0; i < nAtom; i++) {
-    const m = masses[i] * AMU_TO_KG;
-    const x = (coords[3 * i] - cx) * BOHR_TO_M;
-    const y = (coords[3 * i + 1] - cy) * BOHR_TO_M;
-    const z = (coords[3 * i + 2] - cz) * BOHR_TO_M;
+    const m = masses[i];
+    const x = coords[3 * i] - cx;
+    const y = coords[3 * i + 1] - cy;
+    const z = coords[3 * i + 2] - cz;
     I[0] += m * (y * y + z * z); I[4] += m * (x * x + z * z); I[8] += m * (x * x + y * y);
     I[1] -= m * x * y; I[2] -= m * x * z; I[5] -= m * y * z;
   }
@@ -512,11 +515,12 @@ export function computeThermodynamics(
 
   // Diagonalize inertia tensor
   const { eigenvalues: Iprinc } = jacobiEigen(new Float64Array(I), 3);
-  const Ia = Math.max(Iprinc[0], 1e-50), Ib = Math.max(Iprinc[1], 1e-50), Ic = Math.max(Iprinc[2], 1e-50);
+  // Principal moments in kg·m²
+  const [Ia, Ib, Ic] = Array.from(Iprinc, I => Math.max(I * AMU_TO_KG * BOHR_TO_M * BOHR_TO_M, 1e-50));
 
   // Linear if one principal moment vanishes next to the others
   const isLinear = nAtom >= 2 && Math.min(...Iprinc) < 1e-5 * Math.max(...Iprinc);
-  const sigma = 1; // rotational symmetry number (simplified; 1 for asymmetric)
+  const sigma = rotationalSymmetryNumber(masses, coords);
 
   let S_rot = 0, E_rot = 0, Cv_rot = 0;
   if (nAtom === 1) {
@@ -584,6 +588,7 @@ export function computeThermodynamics(
     H: E_elec + enthalpyCorr,
     G: E_elec + gibbsCorr,
     S_tot, S_trans, S_rot, S_vib, S_elec,
+    symmetryNumber: sigma,
     Cv_tot,
     thermalCorr,
     enthalpyCorr,

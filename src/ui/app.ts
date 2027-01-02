@@ -1,6 +1,6 @@
 /** Main UI controller */
 
-import { parseXYZ } from '../core/parseXYZ';
+import { parseXYZ, parseCoordinate } from '../core/parseXYZ';
 import { BasisSet } from '../core/basisSet';
 import { Molecular, betaToAlphaFor, countElectrons, isMultiplicityPossible } from '../core/molecular';
 import type { HFMethod } from '../core/builder';
@@ -501,7 +501,7 @@ export function initApp(root: HTMLElement) {
       if (parts.length < 4) { errors.push(`Line ${i+1}: expected "Symbol x y z"`); continue; }
       if (!(parts[0] in elements)) errors.push(`Line ${i+1}: unknown element "${parts[0]}"`);
       for (let k = 1; k <= 3; k++) {
-        if (isNaN(parseFloat(parts[k]))) errors.push(`Line ${i+1}: invalid coordinate "${parts[k]}"`);
+        if (!Number.isFinite(parseCoordinate(parts[k]))) errors.push(`Line ${i+1}: invalid coordinate "${parts[k]}"`);
       }
     }
     return errors;
@@ -1723,7 +1723,7 @@ export function initApp(root: HTMLElement) {
         html += '<tr><td colspan="2" style="border-top:1px solid var(--color-border);padding-top:4px;"></td></tr>';
         html += `<tr><td>S (${t('res.thermoS')})</td><td>${f2(th.S_tot)} cal/(mol\u00b7K)</td></tr>`;
         html += `<tr><td>&nbsp;&nbsp;${t('res.thermoSTrans')}</td><td>${f2(th.S_trans)}</td></tr>`;
-        html += `<tr><td>&nbsp;&nbsp;${t('res.thermoSRot')}</td><td>${f2(th.S_rot)}</td></tr>`;
+        html += `<tr><td>&nbsp;&nbsp;${t('res.thermoSRot')} (\u03c3 = ${th.symmetryNumber})</td><td>${f2(th.S_rot)}</td></tr>`;
         html += `<tr><td>&nbsp;&nbsp;${t('res.thermoSVib')}</td><td>${f2(th.S_vib)}</td></tr>`;
         html += `<tr><td>C\u1d65 (${t('res.thermoCv')})</td><td>${f2(th.Cv_tot)} cal/(mol\u00b7K)</td></tr>`;
         html += '</table>';

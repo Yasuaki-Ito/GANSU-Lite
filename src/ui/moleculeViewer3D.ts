@@ -1,5 +1,6 @@
 /** Interactive 3D molecule viewer — Three.js WebGL */
 
+import { parseCoordinate } from '../core/parseXYZ';
 import * as THREE from 'three';
 import type { Atom } from '../core/types';
 import { BOHR_TO_ANGSTROM, ELEMENT_NAME_TO_ATOMIC_NUMBER } from '../core/constants';
@@ -554,10 +555,8 @@ export function renderMoleculePreview(container: HTMLElement, xyzText: string): 
     if (!parts || parts.length < 4) continue;
     const z = ELEMENT_NAME_TO_ATOMIC_NUMBER[parts[0]];
     if (z === undefined) continue;
-    const x = parseFloat(parts[1]);
-    const y = parseFloat(parts[2]);
-    const zz = parseFloat(parts[3]);
-    if (isNaN(x) || isNaN(y) || isNaN(zz)) continue;
+    const [x, y, zz] = parts.slice(1, 4).map(parseCoordinate);
+    if (![x, y, zz].every(Number.isFinite)) continue;
     positions.push({ x, y, z: zz });
     atomicNumbers.push(z);
   }

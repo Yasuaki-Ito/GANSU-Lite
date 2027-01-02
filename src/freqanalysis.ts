@@ -467,7 +467,7 @@ function renderResults(): void {
   html += '<tr><td colspan="2" style="border-top:1px solid var(--color-border);height:6px;"></td></tr>';
   html += row('S (Total)', `${th.S_tot.toFixed(2)} cal/(mol\u00b7K)`);
   html += row('&nbsp;&nbsp;Translational', `${th.S_trans.toFixed(2)}`);
-  html += row('&nbsp;&nbsp;Rotational', `${th.S_rot.toFixed(2)}`);
+  html += row(`&nbsp;&nbsp;Rotational (\u03c3 = ${th.symmetryNumber})`, `${th.S_rot.toFixed(2)}`);
   html += row('&nbsp;&nbsp;Vibrational', `${th.S_vib.toFixed(2)}`);
   html += row('C\u1d65 (Heat Capacity)', `${th.Cv_tot.toFixed(2)} cal/(mol\u00b7K)`);
   html += '</table>';

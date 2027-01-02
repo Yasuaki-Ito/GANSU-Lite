@@ -3,12 +3,18 @@
 import type { Atom } from './types';
 import { angstromToBohr, elementNameToAtomicNumber } from './constants';
 
+/** A coordinate in Å, or NaN unless the whole text is a number: parseFloat would
+ *  read "0,5" as 0 and "1.2x" as 1.2. */
+export function parseCoordinate(text: string): number {
+  return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text) ? Number(text) : NaN;
+}
+
 export function parseXYZ(text: string): Atom[] {
   const lines = text.split(/\r?\n/);
   if (lines.length < 3) throw new Error('XYZ file too short');
 
   const atomCount = parseInt(lines[0].trim(), 10);
-  if (isNaN(atomCount)) throw new Error('Invalid atom count');
+  if (isNaN(atomCount) || atomCount < 1) throw new Error('Invalid atom count');
   // Line 1 is comment (ignored)
 
   const atoms: Atom[] = [];
@@ -22,9 +28,11 @@ export function parseXYZ(text: string): Atom[] {
     if (parts.length < 4) throw new Error(`Invalid line format at line ${i + 1}: ${line}`);
 
     const symbol = parts[0];
-    const x = angstromToBohr(parseFloat(parts[1]));
-    const y = angstromToBohr(parseFloat(parts[2]));
-    const z = angstromToBohr(parseFloat(parts[3]));
+    const [x, y, z] = parts.slice(1, 4).map(p => {
+      const value = parseCoordinate(p);
+      if (!Number.isFinite(value)) throw new Error(`Invalid coordinate "${p}" at line ${i + 1}`);
+      return angstromToBohr(value);
+    });
 
     // Check for duplicate coordinates
     for (const existing of atoms) {
