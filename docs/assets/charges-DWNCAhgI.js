@@ -1,4 +1,4 @@
-import"./escapeHtml-C3X9h4FT.js";import{p as j}from"./parseXYZ-BdNzjV6k.js";import{a as A,w as P,P as G,C as E}from"./pageCalculator-DjsXzJiS.js";import{g as Y,B as C}from"./hessian-ePy5z12N.js";import{i as _,d as U,r as V,t as c,f as D,a as Q,b as W,g as X}from"./nav-ZLfbnOE2.js";import{a as Z}from"./moleculeViewer3D-CFwj3MtD.js";const w=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
+import"./escapeHtml-C3X9h4FT.js";import{p as j}from"./parseXYZ-DPWAdxKf.js";import{a as A,w as P,P as G,C as E}from"./pageCalculator-BJFXHSDI.js";import{g as Y,B as C}from"./hessian-BHlibVLg.js";import{i as _,d as U,r as V,t as c,f as D,a as Q,b as W,g as X}from"./nav-s-bM2BaM.js";import{a as Z}from"./moleculeViewer3D-QzuAab1k.js";const w=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
 H2
 H  0.0  0.0  0.0
 H  0.0  0.0  0.740000`},{id:"n2",labelKey:"chg.scenN2",descKey:"chg.descN2",category:"homo",charge:0,mult:1,xyz:`2

@@ -2,7 +2,6 @@
 
 import { parseCoordinate } from '../core/parseXYZ';
 import * as THREE from 'three';
-import type { Atom } from '../core/types';
 import { BOHR_TO_ANGSTROM, ELEMENT_NAME_TO_ATOMIC_NUMBER } from '../core/constants';
 import { isDark } from './theme';
 import { t } from './i18n';
@@ -517,16 +516,6 @@ function createViewer(
   } else {
     setAutoRotH(1);          // default: auto-rotate right
   }
-}
-
-/** Render viewer from Atom[] (coordinates in Bohr) */
-export function renderMoleculeViewer(container: HTMLElement, atoms: Atom[]): void {
-  const positions = atoms.map(a => ({
-    x: a.coordinate.x * BOHR_TO_ANGSTROM,
-    y: a.coordinate.y * BOHR_TO_ANGSTROM,
-    z: a.coordinate.z * BOHR_TO_ANGSTROM,
-  }));
-  createViewer(container, positions, atoms.map(a => a.atomicNumber));
 }
 
 /** Render charge-coloured viewer from ChargeResult-like data. */

@@ -27,7 +27,7 @@ import { atomicNumberToElementName } from './constants';
 import { initWasm, isWasmAvailable, getActiveBackend, computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm, ccsdConvergedWasm, computeUMP2EnergyWasm, computeUMP3EnergyWasm, computeUCCSDEnergyWasm, computeROMP2EnergyWasm, computeROMP3EnergyWasm } from './eriWasm';
 import type { EriBackend } from './hf';
 import type { SCFAccelMethod, SCFAccelParams } from './scfAccelerator';
-import { setCalibration, getWasmPostHFThreshold, type CalibrationData } from './calibration';
+import { WASM_POSTHF_THRESHOLD } from './postHFThreshold';
 
 export type { EriBackend, SCFAccelMethod, SCFAccelParams };
 
@@ -54,7 +54,6 @@ export interface WorkerRequest {
   dispersion?: DispersionMethod;
   initialGuess?: 'core' | 'sad' | 'gwh';
   eriBackend?: EriBackend;
-  calibration?: CalibrationData | null;
   baseUrl?: string;
   scfAccelMethod?: SCFAccelMethod;
   scfAccelParams?: SCFAccelParams;
@@ -202,10 +201,7 @@ async function setupRI(
 
 /** Run a request; everything, the result or an error included, is reported through post. */
 export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerResponse) => void): Promise<void> {
-  const { xyzText, basisGBS, basisPurity, method, charge, multiplicity, runMP2, runMP3, runCCSD, runCIS, runADC2, excitedTriplet, cisNStates, fullCasida, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, calibration, baseUrl, scfAccelMethod, scfAccelParams, dftConfig, ri } = request;
-
-  // Inject calibration data (Worker has no localStorage)
-  if (calibration) setCalibration(calibration);
+  const { xyzText, basisGBS, basisPurity, method, charge, multiplicity, runMP2, runMP3, runCCSD, runCIS, runADC2, excitedTriplet, cisNStates, fullCasida, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, baseUrl, scfAccelMethod, scfAccelParams, dftConfig, ri } = request;
 
   try {
     const backend = eriBackend || 'auto';
@@ -321,7 +317,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       mullikenCharges = Array.from(charges);
       dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
 
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
+      const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 
       if (runMP2) {
         post({ type: 'step', id: 'mp2', status: 'start' });
@@ -537,7 +533,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       mullikenCharges = Array.from(charges);
       dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
 
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
+      const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 
       if (runMP2) {
         post({ type: 'step', id: 'mp2', status: 'start' });
@@ -607,7 +603,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       mullikenCharges = Array.from(charges);
       dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
 
-      const useWasmPH = isWasmAvailable() && mol.numBasis >= getWasmPostHFThreshold();
+      const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 
       if (runMP2) {
         post({ type: 'step', id: 'mp2', status: 'start' });

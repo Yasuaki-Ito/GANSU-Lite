@@ -10,7 +10,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "outDir": "./dist",
-    "types": ["@webgpu/types"]
+    "types": []
   },
   "include": ["src"]
 }

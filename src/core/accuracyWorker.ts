@@ -15,7 +15,7 @@ import {
   initWasm, isWasmAvailable, getActiveBackend,
   computeMP2EnergyWasm, computeMP3EnergyWasm, computeCCSDEnergyWasm,
 } from './eriWasm';
-import { getWasmPostHFThreshold } from './calibration';
+import { WASM_POSTHF_THRESHOLD } from './postHFThreshold';
 import type { FunctionalName } from './xcFunctional';
 
 // ── Message protocol ────────────────────────────────────────────────
@@ -152,7 +152,7 @@ self.onmessage = async (e: MessageEvent<AccWorkerRequest>) => {
     const eri = rhf.eriStore;
     const nocc = molecular.numAlphaSpins;
     const nbasis = molecular.numBasis;
-    const useWasmPH = isWasmAvailable() && nbasis >= getWasmPostHFThreshold();
+    const useWasmPH = isWasmAvailable() && nbasis >= WASM_POSTHF_THRESHOLD;
 
     // ── MP2 ──
     if (selected.has('MP2')) {

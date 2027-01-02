@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GANSU Lite Validation vs PySCF</title>
+  <style>
+    :root {
+      --bg: #f5f6f8; --surface: #e8ecf2; --border: #d0d5dd;
+      --text: #1a1a2e; --dim: #606878; --accent: #4466cc;
+      --green: #2a8858; --red: #cc3030; --orange: #cc7a20;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1117; --surface: #1a1d27; --border: #2a2d3a;
+        --text: #e0e0e8; --dim: #8888a0; --accent: #6c8cff;
+        --green: #4caf80; --red: #e05050; --orange: #e0a040;
+      }
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg); color: var(--text);
+      padding: 24px; line-height: 1.6;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 4px; }
+    h2 { font-size: 1.15rem; margin: 24px 0 10px; color: var(--accent); }
+    .subtitle { color: var(--dim); font-size: 0.9rem; margin-bottom: 16px; }
+    .controls { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+    button {
+      background: var(--accent); color: #fff; border: none;
+      padding: 10px 24px; border-radius: 6px; font-size: 0.95rem;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    select {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 6px; font-size: 0.95rem;
+    }
+    h3 { font-size: 1rem; margin: 16px 0 8px; }
+    .mode-header { font-size: 1.3rem; margin-top: 32px; padding-bottom: 4px; border-bottom: 2px solid var(--border); }
+    #log {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px 18px;
+      font-family: 'Cascadia Code', 'Fira Code', monospace;
+      font-size: 0.82rem; line-height: 1.7;
+      white-space: pre-wrap; min-height: 60px; max-height: 200px;
+      overflow-y: auto; color: var(--dim); margin-bottom: 16px;
+    }
+    table {
+      width: 100%; border-collapse: collapse;
+      font-size: 0.85rem; margin-bottom: 24px;
+    }
+    th, td {
+      padding: 6px 10px; text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    th { background: var(--surface); font-weight: 600; position: sticky; top: 0; }
+    .pass { color: var(--green); font-weight: 600; }
+    .fail { color: var(--red); font-weight: 600; }
+    .warn { color: var(--orange); font-weight: 600; }
+    .num { font-family: 'Cascadia Code', monospace; font-size: 0.82rem; }
+    .detail-row td { padding: 4px 10px 4px 30px; font-size: 0.8rem; color: var(--dim); }
+    .summary {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 16px 20px; margin-bottom: 16px;
+      font-size: 1.1rem;
+    }
+    .summary .pass { font-size: 1.2rem; }
+    .summary .fail { font-size: 1.2rem; }
+  </style>
+</head>
+<body>
+  <h1>GANSU Lite Validation</h1>
+  <p class="subtitle">Compare computed values against PySCF reference</p>
+
+  <div class="controls">
+    <select id="modeSelect">
+      <option value="f64-js">JS</option>
+      <option value="f64-wasm">WASM</option>
+      <option value="uhf-wasm-check">UHF WASM Cross-check</option>
+      <option value="rohf-wasm-check">ROHF WASM Cross-check</option>
+      <option value="ri-check">RI Cross-check (WASM+JS)</option>
+      <option value="ri-check-js">RI Cross-check (JS only)</option>
+      <option value="ri-check-wasm">RI Cross-check (WASM only)</option>
+      <option value="dft-check">DFT Cross-check (RKS vs UKS, RI-J)</option>
+      <option value="dft-pyscf-check">DFT vs PySCF (energy + HOMO/LUMO)</option>
+      <option value="all" selected>All modes</option>
+    </select>
+    <button id="runBtn">Run</button>
+    <span id="status" style="color:var(--dim)"></span>
+  </div>
+  <div id="backends" style="font-size:0.85rem;color:var(--dim);margin-bottom:12px"></div>
+
+  <div id="log"></div>
+  <div id="summary" class="summary" style="display:none"></div>
+  <div id="results"></div>
+
+  <script type="module" src="/src/validate.ts"></script>
+</body>
+</html>

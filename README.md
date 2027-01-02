@@ -105,6 +105,7 @@ This repository contains both the full source and the deployed build.
 ```
 .
 ├── index.html, optimize.html, walsh.html, ...   Vite entry points (one per page)
+├── validate.html           comparison with PySCF (dev server only, not published)
 ├── src/                    TypeScript sources
 │   ├── core/               SCF driver, integrals, DFT (grid + functionals),
 │   │                       post-HF (MP2/MP3/CCSD), gradients, Hessian, workers
@@ -120,7 +121,6 @@ This repository contains both the full source and the deployed build.
 │   ├── wasm/               pre-built .wasm binaries (committed)
 │   ├── basis/              basis-set files (.gbs)
 │   ├── xyz/                sample geometries
-│   ├── shaders/            WebGPU compute shaders
 │   └── tests/              reference values for validation
 ├── docs/                   >>> BUILD OUTPUT — served by GitHub Pages <<<
 ├── package.json / package-lock.json
@@ -144,6 +144,7 @@ the pre-built `.wasm` binaries are committed under `public/wasm/`.
 npm ci            # install exact dependency versions from package-lock.json
 npm run dev       # dev server (http://localhost:5173/)
 npm run build     # type-check (tsc -b) + bundle (vite build) -> docs/
+# validation against PySCF: npm run dev, then http://localhost:5173/validate.html
 npm run preview   # serve docs/ locally at http://localhost:4173/GANSU-Lite/
 ```
 

@@ -263,6 +263,26 @@ function check(name: string, computed: number, reference: number, tol: number): 
   return { name, pass: diff <= tol, computed, reference, diff, tol };
 }
 
+/** Where the basis functions of the reference are here. Both follow the basis set file, except that
+ *  our cc-pVTZ file has an uncontracted shell before the first contracted one of H s and F p. */
+function pyscfOrder(mol: Molecular): number[] {
+  const shells = new Map<number, { atom: number; l: number; first: number; primitives: number }>();
+  for (const p of mol.primitiveShells) {
+    const shell = shells.get(p.basisIndex);
+    if (shell) shell.primitives++;
+    else shells.set(p.basisIndex, { atom: p.atomIndex, l: p.shellType, first: p.basisIndex, primitives: 1 });
+  }
+  const order = [...shells.values()].sort((a, b) => a.atom - b.atom || a.l - b.l || a.first - b.first);
+  for (let i = 0; i < order.length; i++) {
+    if (i > 0 && order[i].atom === order[i - 1].atom && order[i].l === order[i - 1].l) continue;
+    const same = order.filter(s => s.atom === order[i].atom && s.l === order[i].l);
+    const contracted = same.findIndex(s => s.primitives > 1);
+    if (contracted > 0) order.splice(i, 0, ...order.splice(i + contracted, 1));
+  }
+  return order
+    .flatMap(s => Array.from({ length: (s.l + 1) * (s.l + 2) / 2 }, (_, i) => s.first + i));
+}
+
 // ── Run a single test case with given mode ──
 
 async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
@@ -293,11 +313,14 @@ async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
     sDiag[i] = Math.sqrt(overlap.get(i, i));
   }
 
+  // Position here of each basis function of the reference
+  const at = pyscfOrder(mol);
+
   // Check overlap matrix (normalized)
   {
     let maxDiff = 0;
     for (const [i, j, val] of ref.overlap_matrix) {
-      const computed = overlap.get(i, j) / (sDiag[i] * sDiag[j]);
+      const computed = overlap.get(at[i], at[j]) / (sDiag[at[i]] * sDiag[at[j]]);
       const d = Math.abs(computed - val);
       if (d > maxDiff) maxDiff = d;
     }
@@ -309,7 +332,7 @@ async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
   {
     let maxDiff = 0;
     for (const [i, j, val] of ref.kinetic_matrix) {
-      const computed = kinetic.get(i, j) / (sDiag[i] * sDiag[j]);
+      const computed = kinetic.get(at[i], at[j]) / (sDiag[at[i]] * sDiag[at[j]]);
       const d = Math.abs(computed - val);
       if (d > maxDiff) maxDiff = d;
     }
@@ -321,7 +344,7 @@ async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
   {
     let maxDiff = 0;
     for (const [i, j, val] of ref.core_hamiltonian) {
-      const computed = coreHamiltonian.get(i, j) / (sDiag[i] * sDiag[j]);
+      const computed = coreHamiltonian.get(at[i], at[j]) / (sDiag[at[i]] * sDiag[at[j]]);
       const d = Math.abs(computed - val);
       if (d > maxDiff) maxDiff = d;
     }
@@ -366,8 +389,8 @@ async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
   {
     const eriData = hf.eriStore;
     for (const sample of ref.eri_samples) {
-      const raw = eriData.get(sample.i, sample.j, sample.k, sample.l);
-      const norm = sDiag[sample.i] * sDiag[sample.j] * sDiag[sample.k] * sDiag[sample.l];
+      const raw = eriData.get(at[sample.i], at[sample.j], at[sample.k], at[sample.l]);
+      const norm = sDiag[at[sample.i]] * sDiag[at[sample.j]] * sDiag[at[sample.k]] * sDiag[at[sample.l]];
       const computed = raw / norm;
       const r = check(
         `ERI(${sample.i},${sample.j},${sample.k},${sample.l}) [${sample.label}]`,
@@ -379,8 +402,8 @@ async function runCase(ref: RefCase, mode: ValidateMode): Promise<CaseResults> {
       }
     }
     const eriPass = ref.eri_samples.every((s) => {
-      const raw = eriData.get(s.i, s.j, s.k, s.l);
-      const norm = sDiag[s.i] * sDiag[s.j] * sDiag[s.k] * sDiag[s.l];
+      const raw = eriData.get(at[s.i], at[s.j], at[s.k], at[s.l]);
+      const norm = sDiag[at[s.i]] * sDiag[at[s.j]] * sDiag[at[s.k]] * sDiag[at[s.l]];
       return Math.abs(raw / norm - s.value) <= mode.tolEri;
     });
     log(`  ERI samples: ${eriPass ? 'ALL PASS' : 'SOME FAIL'} (${ref.eri_samples.length} samples)`);

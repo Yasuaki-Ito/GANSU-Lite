@@ -8,13 +8,6 @@ export function angstromToBohr(a: number): number {
   return a * ANGSTROM_TO_BOHR;
 }
 
-export function bohrToAngstrom(b: number): number {
-  return b * BOHR_TO_ANGSTROM;
-}
-
-// Normalization constants
-export const TWO_TIMES_PI_TO_THE_2_POINT_5_TH_POWER = 34.986836655249725;
-
 // Element name -> atomic number
 export const ELEMENT_NAME_TO_ATOMIC_NUMBER: Record<string, number> = {
   H: 1, He: 2, Li: 3, Be: 4, B: 5, C: 6, N: 7, O: 8, F: 9, Ne: 10,
@@ -69,8 +62,6 @@ export const SHELL_NAME_TO_TYPE: Record<string, number> = {
   s: 0, p: 1, d: 2, f: 3, g: 4, h: 5, i: 6,
   S: 0, P: 1, D: 2, F: 3, G: 4, H: 5, I: 6,
 };
-
-export const SHELL_TYPE_TO_NAME = ['s', 'p', 'd', 'f', 'g', 'h', 'i'];
 
 export function shellNameToType(name: string): number {
   const t = SHELL_NAME_TO_TYPE[name];

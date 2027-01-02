@@ -13,7 +13,6 @@ import { renderConvergenceGraph } from './convergenceGraph';
 import { renderDensityHeatmap } from './densityHeatmap';
 import { renderSpectrumChart } from './spectrumChart';
 import { runSCFJob, type WorkerRequest, type WorkerResponse, type WorkerResult, type EriBackend, type SCFAccelMethod, type SCFAccelParams } from '../core/scfJob';
-import { getCalibration } from '../core/calibration';
 import { toggleTheme } from './theme';
 import { renderMoleculePreview } from './moleculeViewer3D';
 import { ProgressTracker, type StepDef } from './progressTracker';
@@ -389,7 +388,6 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           <button type="button" class="backend-btn" data-backend="wasm" title="${t('tip.wasm')}">WASM</button>
           <button type="button" class="backend-btn" data-backend="js" title="${t('tip.js')}">JS</button>
         </div>
-        <span id="cal-info" style="font-size:0.75rem;color:var(--color-text-dim);"></span>
         <label>${t('set.initialGuess')}</label>
         <div class="backend-toggles" id="guess-toggles">
           <button type="button" class="backend-btn active" data-guess="sad" title="${t('tip.sad')}">SAD</button>
@@ -974,17 +972,6 @@ export function initApp(root: HTMLElement, restored?: PageState) {
   const eriProgress = root.querySelector<HTMLProgressElement>('#eri-progress')!;
   const resultsPanel = root.querySelector<HTMLDivElement>('#results-panel')!;
 
-  // Show calibration status
-  {
-    const calInfo = root.querySelector<HTMLSpanElement>('#cal-info')!;
-    const cal = getCalibration();
-    if (cal) {
-      calInfo.textContent = `WASM PostHF>=${cal.wasmPostHFThreshold ?? 5} basis (${cal.timestamp})`;
-    } else {
-      calInfo.textContent = '';
-    }
-  }
-
   // Theme toggle
   const themeBtn = root.querySelector<HTMLButtonElement>('#nav-theme')!;
   let lastResultData: LastResult | null = null;
@@ -1348,7 +1335,6 @@ export function initApp(root: HTMLElement, restored?: PageState) {
     let cancelFn: () => void = () => {};
     const request: WorkerRequest = {
       type: 'run-scf', xyzText, basisGBS, basisPurity: purityGroup.value as 'auto' | 'cartesian' | 'spherical', method, charge, multiplicity, runMP2, runMP3, runCCSD, runGradient, runHessian, runD2, dispersion, initialGuess, eriBackend, scfAccelMethod, scfAccelParams,
-      calibration: getCalibration(),
       baseUrl: import.meta.env.BASE_URL,
       dftConfig,
       ri,

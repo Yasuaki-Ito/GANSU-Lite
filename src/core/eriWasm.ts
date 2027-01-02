@@ -151,11 +151,6 @@ type ComputeXCWasmFn = (
 let _wasmComputeXC: ComputeXCWasmFn | null = null;
 
 // Gradient / Hessian / CPHF WASM function types
-type Compute2eGradientWasmFn = (
-  shellsFlat: Float64Array, density: Float64Array,
-  norms: Float64Array, numBasis: number, numAtoms: number,
-) => Float64Array;
-
 type Compute2eHessianWasmFn = (
   shellsFlat: Float64Array, density: Float64Array,
   norms: Float64Array, numBasis: number, numAtoms: number,
@@ -171,7 +166,6 @@ type SolveCPHFWasmFn = (
   tol: number, maxIter: number,
 ) => Float64Array;
 
-let _wasmCompute2eGradient: Compute2eGradientWasmFn | null = null;
 let _wasmCompute2eHessian: Compute2eHessianWasmFn | null = null;
 let _wasmTransformERItoMO: TransformERItoMOWasmFn | null = null;
 let _wasmSolveCPHF: SolveCPHFWasmFn | null = null;
@@ -204,11 +198,6 @@ async function detectWasmSimd(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** Check if WASM SIMD backend is active */
-export function isWasmSimdAvailable(): boolean {
-  return _wasmSimdAvailable;
 }
 
 /** Get the active backend tier: 'wasm-simd', 'wasm', or 'js' */
@@ -578,24 +567,6 @@ export function initWasm(baseUrl?: string): Promise<boolean> {
         };
       }
 
-      // 2-electron gradient WASM
-      const wasmGrad = exports.compute_2e_gradient_wasm as (
-        shellsPtr: number, shellsLen: number,
-        densPtr: number, densLen: number,
-        normsPtr: number, normsLen: number,
-        nbasis: number, natoms: number,
-      ) => [number, number];
-
-      if (wasmGrad) {
-        _wasmCompute2eGradient = (shellsFlat, density, norms, numBasis, numAtoms) => {
-          const [shellsPtr, shellsLen] = writeF64(shellsFlat);
-          const [densPtr, densLen] = writeF64(density);
-          const [normsPtr, normsLen] = writeF64(norms);
-          const result = wasmGrad(shellsPtr, shellsLen, densPtr, densLen, normsPtr, normsLen, numBasis, numAtoms);
-          return readF64Result(result);
-        };
-      }
-
       // 2-electron Hessian WASM
       const wasmHess = exports.compute_2e_hessian_wasm as (
         shellsPtr: number, shellsLen: number,
@@ -915,25 +886,6 @@ export function computeXCWasm(
 // Gradient / Hessian / CPHF WASM wrappers
 // ---------------------------------------------------------------------------
 
-/** Check if 2-electron gradient WASM is available */
-export function is2eGradientWasmAvailable(): boolean {
-  return _wasmCompute2eGradient !== null;
-}
-
-/** Compute 2-electron gradient using WASM. Returns null if unavailable. */
-export function compute2eGradientWasm(
-  shellsFlat: Float64Array, density: Float64Array,
-  norms: Float64Array, numBasis: number, numAtoms: number,
-): Float64Array | null {
-  if (!_wasmCompute2eGradient) return null;
-  return _wasmCompute2eGradient(shellsFlat, density, norms, numBasis, numAtoms);
-}
-
-/** Check if 2-electron Hessian WASM is available */
-export function is2eHessianWasmAvailable(): boolean {
-  return _wasmCompute2eHessian !== null;
-}
-
 /** Compute 2-electron skeleton Hessian using WASM. Returns null if unavailable. */
 export function compute2eHessianWasm(
   shellsFlat: Float64Array, density: Float64Array,
@@ -954,11 +906,6 @@ export function transformERItoMOWasm(
 ): Float64Array | null {
   if (!_wasmTransformERItoMO) return null;
   return _wasmTransformERItoMO(cFlat, eriSym, numBasis);
-}
-
-/** Check if CPHF solver WASM is available */
-export function isCPHFWasmAvailable(): boolean {
-  return _wasmSolveCPHF !== null;
 }
 
 /** Solve CPHF equations using WASM. Returns null if unavailable. */

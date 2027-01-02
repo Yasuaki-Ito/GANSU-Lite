@@ -830,5 +830,3 @@ const FUNCTIONAL_REGISTRY: Record<FunctionalName, () => XCFunctional> = {
 export function createFunctional(name: FunctionalName): XCFunctional {
   return FUNCTIONAL_REGISTRY[name]();
 }
-
-export const FUNCTIONAL_NAMES: FunctionalName[] = ['SVWN', 'BLYP', 'PBE', 'PBE0', 'TPSS', 'B3LYP', 'CAM-B3LYP', 'ωB97X-D'];

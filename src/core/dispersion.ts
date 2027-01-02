@@ -177,11 +177,6 @@ export function computeD2Dispersion(
   return { ...sum, s6 };
 }
 
-/** Whether the functional has an official D2 s6 parameter. */
-export function isD2Parameterized(functional: string): boolean {
-  return D2_S6[functional.toUpperCase()] !== undefined;
-}
-
 // ─────────────────────────────────────────────────────────────────────
 // D3(BJ)-lite — Becke-Johnson rational damping with C6+C8 terms.
 //
@@ -257,11 +252,6 @@ export function computeD3BJDispersion(
     return { e: t6.e + t8.e, de: t6.de + t8.de, d2e: t6.d2e + t8.d2e };
   });
   return { ...sum, ...p };
-}
-
-/** Whether the functional has an official D3-BJ parameter set. */
-export function isD3BJParameterized(functional: string): boolean {
-  return D3BJ_PARAMS[functional.toUpperCase()] !== undefined;
 }
 
 export type DispersionMethod = 'none' | 'd2' | 'd3bj';
