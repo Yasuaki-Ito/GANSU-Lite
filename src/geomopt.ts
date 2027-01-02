@@ -10,7 +10,7 @@ import { theorySelectHTML, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheo
 // Hessian import kept for potential future use
 // import { computeNumericalHessian, jacobiEigen as jacobiEigenLocal } from './core/hessian';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
-import { t, initLang, toggleLang } from './ui/i18n';
+import { t, tf, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
 import { Cancelled, PageCalculator } from './ui/pageCalculator';
@@ -58,11 +58,11 @@ const SCENARIOS: OptScenario[] = [
 type AlgoId = 'sd' | 'cg-fr' | 'cg-pr' | 'cg-hs' | 'cg-dy' | 'bfgs' | 'dfp' | 'sr1' | 'gdiis';
 
 const ALGO_GROUPS: { label: string; items: { id: AlgoId; name: string }[] }[] = [
-  { label: 'Steepest Descent', items: [{ id: 'sd', name: 'SD' }] },
-  { label: 'Conjugate Gradient', items: [
+  { label: 'gopt.groupSD', items: [{ id: 'sd', name: 'SD' }] },
+  { label: 'gopt.groupCG', items: [
     { id: 'cg-fr', name: 'CG-FR' }, { id: 'cg-pr', name: 'CG-PR' },
     { id: 'cg-hs', name: 'CG-HS' }, { id: 'cg-dy', name: 'CG-DY' }] },
-  { label: 'Quasi-Newton', items: [
+  { label: 'gopt.groupQN', items: [
     { id: 'bfgs', name: 'BFGS' }, { id: 'dfp', name: 'DFP' }, { id: 'sr1', name: 'SR1' }] },
   { label: 'GDIIS', items: [{ id: 'gdiis', name: 'GDIIS' }] },
 ];
@@ -563,7 +563,7 @@ function render(): void {
           <div id="algo-area"></div>
 
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
           </div>
 
           <div style="margin:6px 0 0;">
@@ -611,13 +611,16 @@ function render(): void {
   for (const group of ALGO_GROUPS) {
     const div = document.createElement('div');
     div.className = 'gopt-algo-group';
-    div.innerHTML = `<div class="gopt-algo-label">${group.label}</div><div class="gopt-algo-row">${
+    div.innerHTML = `<div class="gopt-algo-label">${t(group.label)}</div><div class="gopt-algo-row">${
       group.items.map(it =>
         `<button class="gopt-algo-btn${it.id === selectedAlgo ? ' active' : ''}" data-algo="${it.id}">${it.name}</button>`
       ).join('')
     }</div>`;
     algoArea.appendChild(div);
   }
+  enhanceRadioGroup(algoArea as HTMLElement, {
+    label: t('gopt.algorithm'), itemSelector: '.gopt-algo-btn', selectedClass: 'active',
+  });
   for (const btn of root.querySelectorAll<HTMLButtonElement>('.gopt-algo-btn')) {
     btn.addEventListener('click', () => {
       if (running) return;
@@ -649,7 +652,7 @@ function render(): void {
 function updateProgress(step: number, maxF: number, detail?: string): void {
   const area = root.querySelector('#progress-area');
   if (!area) return;
-  const text = detail ?? `Step ${step} | Max|F| = ${maxF.toExponential(2)}`;
+  const text = detail ?? tf('gopt.stepForce', { n: step, f: maxF.toExponential(2) });
   area.innerHTML = `
     <div class="opt-progress"><div class="opt-progress-bar" style="width:${Math.min(100,step/maxIter*100).toFixed(0)}%"></div></div>
     <div class="opt-progress-text">${text}</div>`;
@@ -679,7 +682,7 @@ function renderSummary(): void {
   };
 
   el.innerHTML = `<div class="opt-summary"><h3 style="color:${sc}">${st}</h3><table>
-    ${d('Theory', theoryDisplayLabel(theoryChoice))}
+    ${d(t('common.theory'), theoryDisplayLabel(theoryChoice))}
     ${d(t('gopt.algorithm'), algoItem?.name ?? selectedAlgo)}
     ${d(t('gopt.steps'), String(steps.length))}
     ${d(t('gopt.initEnergy'), first.energy.toFixed(8) + ' Eh')}
@@ -691,11 +694,11 @@ function renderSummary(): void {
   </table>
   <div class="gopt-xyz-grid">
     <div class="gopt-xyz-block">
-      <div class="gopt-xyz-label">Initial (\u00c5)</div>
+      <div class="gopt-xyz-label">${t('gopt.initialXYZ')}</div>
       <pre class="gopt-xyz-pre">${fmtXYZ(Array.from(first.coords))}</pre>
     </div>
     <div class="gopt-xyz-block">
-      <div class="gopt-xyz-label">Final (\u00c5)</div>
+      <div class="gopt-xyz-label">${t('gopt.finalXYZ')}</div>
       <pre class="gopt-xyz-pre">${fmtXYZ(Array.from(last.coords))}</pre>
     </div>
   </div>
@@ -710,15 +713,15 @@ function setupSlider(): void {
   const s = steps[selectedIdx];
   area.innerHTML = `
     <div class="gopt-slider">
-      <span class="gopt-slider-label">Step ${selectedIdx+1}/${steps.length}</span>
-      <input type="range" id="step-slider" min="0" max="${steps.length-1}" value="${selectedIdx}" step="1">
+      <span class="gopt-slider-label">${tf('gopt.stepOf', { n: selectedIdx + 1, m: steps.length })}</span>
+      <input type="range" id="step-slider" aria-label="${t('gopt.xStep')}" min="0" max="${steps.length-1}" value="${selectedIdx}" step="1">
     </div>
     <div class="gopt-step-info">E = ${s.energy.toFixed(8)} Eh &nbsp; Max|F| = ${s.maxForce.toExponential(3)}</div>`;
   root.querySelector<HTMLInputElement>('#step-slider')!.addEventListener('input', (ev) => {
     selectedIdx = +(ev.target as HTMLInputElement).value;
     renderGraphs(); renderMolVis();
     const ss = steps[selectedIdx];
-    area.querySelector('.gopt-slider-label')!.textContent = `Step ${selectedIdx+1}/${steps.length}`;
+    area.querySelector('.gopt-slider-label')!.textContent = tf('gopt.stepOf', { n: selectedIdx + 1, m: steps.length });
     area.querySelector('.gopt-step-info')!.innerHTML = `E = ${ss.energy.toFixed(8)} Eh &nbsp; Max|F| = ${ss.maxForce.toExponential(3)}`;
   });
 }
@@ -760,7 +763,7 @@ function renderGraphs(): void {
     if (useLog) {
       const thY = sy(Math.log10(forceThreshold));
       if (thY >= PAD.t && thY <= H-PAD.b)
-        svg += `<line x1="${PAD.l}" y1="${thY}" x2="${W-PAD.r}" y2="${thY}" stroke="#ef4444" stroke-dasharray="4,3"/><text x="${W-PAD.r-2}" y="${thY-3}" text-anchor="end" font-size="7" fill="#ef4444">threshold</text>`;
+        svg += `<line x1="${PAD.l}" y1="${thY}" x2="${W-PAD.r}" y2="${thY}" stroke="#ef4444" stroke-dasharray="4,3"/><text x="${W-PAD.r-2}" y="${thY-3}" text-anchor="end" font-size="7" fill="#ef4444">${t('gopt.thresholdLine')}</text>`;
     }
     if (nn >= 1) {
       const pts = values.map((v, i) => `${sx(i+1).toFixed(1)},${sy(useLog?Math.log10(Math.max(v,1e-15)):v).toFixed(1)}`);

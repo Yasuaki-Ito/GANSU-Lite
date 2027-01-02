@@ -7,7 +7,7 @@
 import { theorySelectHTML, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { computeThermodynamics, type HessianResult, type ThermoData } from './core/hessian';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
-import { t, initLang, toggleLang } from './ui/i18n';
+import { t, tf, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
 import { ANGSTROM_TO_BOHR } from './core/constants';
@@ -30,7 +30,7 @@ interface FreqScenario {
 const B = ANGSTROM_TO_BOHR;
 const SCENARIOS: FreqScenario[] = [
   // ── Diatomics ──
-  { id: 'h2', label: 'H\u2082', desc: 'R\u2091=0.712\u00c5, homonuclear',
+  { id: 'h2', label: 'H\u2082', desc: 'freq.descH2',
     charge: 0, atomicNumbers: [1, 1], estTime: '<1s',
     coords: [0, 0, 0, 0, 0, 0.7122 * B] },
   { id: 'lih', label: 'LiH', desc: 'R\u2091=1.596\u00c5',
@@ -39,37 +39,37 @@ const SCENARIOS: FreqScenario[] = [
   { id: 'hf', label: 'HF', desc: 'R\u2091=0.956\u00c5',
     charge: 0, atomicNumbers: [1, 9], estTime: '~2s',
     coords: [0, 0, 0, 0, 0, 0.9555 * B] },
-  { id: 'n2', label: 'N\u2082', desc: 'R\u2091=1.098\u00c5, homonuclear',
+  { id: 'n2', label: 'N\u2082', desc: 'freq.descN2',
     charge: 0, atomicNumbers: [7, 7], estTime: '~6s',
     coords: [0, 0, 0, 0, 0, 1.098 * B] },
   { id: 'co', label: 'CO', desc: 'R\u2091=1.128\u00c5',
     charge: 0, atomicNumbers: [6, 8], estTime: '~6s',
     coords: [0, 0, 0, 0, 0, 1.128 * B] },
   // ── Triatomics ──
-  { id: 'h2o', label: 'H\u2082O', desc: 'bent, \u03b8=104.5\u00b0',
+  { id: 'h2o', label: 'H\u2082O', desc: 'freq.descH2O',
     charge: 0, atomicNumbers: [8, 1, 1], estTime: '~6s',
     coords: [0, 0, 0.127*B, 0, 0.758*B, -0.509*B, 0, -0.758*B, -0.509*B] },
-  { id: 'hcn', label: 'HCN', desc: 'linear',
+  { id: 'hcn', label: 'HCN', desc: 'freq.descHCN',
     charge: 0, atomicNumbers: [1, 6, 7], estTime: '~12s',
     coords: [0, 0, 0, 0, 0, 1.066*B, 0, 0, (1.066+1.156)*B] },
-  { id: 'co2', label: 'CO\u2082', desc: 'linear D\u221e\u2095',
+  { id: 'co2', label: 'CO\u2082', desc: 'freq.descCO2',
     charge: 0, atomicNumbers: [8, 6, 8], estTime: '~12s',
     coords: [0, 0, -1.162*B, 0, 0, 0, 0, 0, 1.162*B] },
   // ── 4+ atoms ──
-  { id: 'bh3', label: 'BH\u2083', desc: 'planar D\u2083\u2095',
+  { id: 'bh3', label: 'BH\u2083', desc: 'freq.descBH3',
     charge: 0, atomicNumbers: [5, 1, 1, 1], estTime: '~8s',
     coords: (() => { const r = 1.19*B;
       return [0,0,0, r,0,0, -r*.5,r*Math.sqrt(3)/2,0, -r*.5,-r*Math.sqrt(3)/2,0]; })() },
-  { id: 'c2h2', label: 'C\u2082H\u2082', desc: 'linear, \u03c0 bonds',
+  { id: 'c2h2', label: 'C\u2082H\u2082', desc: 'freq.descC2H2',
     charge: 0, atomicNumbers: [1, 6, 6, 1], estTime: '~16s',
     coords: [0,0,0, 0,0,1.06*B, 0,0,(1.06+1.20)*B, 0,0,(1.06+1.20+1.06)*B] },
-  { id: 'nh3', label: 'NH\u2083', desc: 'pyramidal C\u2083\u1d65',
+  { id: 'nh3', label: 'NH\u2083', desc: 'freq.descNH3',
     charge: 0, atomicNumbers: [7, 1, 1, 1], estTime: '~15s',
     coords: (() => {
       const R = 1.012*B, th = 107*Math.PI/180, z = R*Math.cos(th), r = R*Math.sin(th);
       return [0,0,0, r,0,z, -r*.5,r*Math.sqrt(3)/2,z, -r*.5,-r*Math.sqrt(3)/2,z];
     })() },
-  { id: 'ch4', label: 'CH\u2084', desc: 'tetrahedral T\u1d48',
+  { id: 'ch4', label: 'CH\u2084', desc: 'freq.descCH4',
     charge: 0, atomicNumbers: [6, 1, 1, 1, 1], estTime: '~25s',
     coords: (() => { const a = 1.089*B/Math.sqrt(3);
       return [0,0,0, a,a,a, a,-a,-a, -a,a,-a, -a,-a,a]; })() },
@@ -151,22 +151,22 @@ function render(): void {
         <div class="opt-panel opt-controls">
           <h2>${t('gopt.molecule')}</h2>
           <div class="opt-scenario-grid" id="scen-grid"></div>
-          <div style="margin-top:8px;font-size:0.72rem;color:var(--color-text-dim);">STO-3G basis</div>
+          <div style="margin-top:8px;font-size:0.72rem;color:var(--color-text-dim);">${t('common.basisSTO3G')}</div>
           <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:0.78rem;cursor:pointer;">
             <input type="checkbox" id="opt-geom-check" ${optimizeGeom ? 'checked' : ''} ${running ? 'disabled' : ''}>
-            Optimize geometry first
+            ${t('freq.optimizeFirst')}
           </label>
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
           </div>
           <button id="run-btn" class="opt-run-btn" ${running ? 'disabled' : ''}>
-            ${running ? 'Computing...' : 'Run Analysis'}
+            ${running ? t('freq.running') : t('freq.run')}
           </button>
           <div id="progress-area"></div>
         </div>
         <div class="opt-panel opt-results-panel">
           <div id="results-area">
-            ${!result && !running ? '<p class="opt-hint">Select a molecule and click Run Analysis</p>' : ''}
+            ${!result && !running ? `<p class="opt-hint">${t('freq.waiting')}</p>` : ''}
           </div>
         </div>
       </div>
@@ -184,9 +184,8 @@ function render(): void {
     card.className = 'opt-scenario-card'
       + (scen.id === selectedScen.id ? ' selected' : '')
       + (isDisabled ? ' disabled' : '');
-    const tip = isDisabled ? ` title="Disabled for DFT — ${scen.atomicNumbers.length} atoms × 6N grad evals × DFT is too slow. Use HF or pick a smaller molecule."` : '';
-    card.innerHTML = `<strong>${scen.label}</strong><span class="conv-desc">${scen.desc}</span><span class="est-time">${scen.estTime}</span>`;
-    if (tip) card.setAttribute('title', tip.slice(8, -1));
+    card.innerHTML = `<strong>${scen.label}</strong><span class="conv-desc">${t(scen.desc)}</span><span class="est-time">${scen.estTime}</span>`;
+    if (isDisabled) card.title = tf('freq.tooSlow', { n: scen.atomicNumbers.length });
     card.addEventListener('click', () => {
       if (running || isDisabled) return;
       selectedScen = scen; result = null;
@@ -228,12 +227,12 @@ async function runAnalysis(): Promise<void> {
   render();
 
   const stepDefs: StepDef[] = [
-    { id: 'setup', label: t('progress.setup') || 'Molecular Setup' },
-    ...(optimizeGeom ? [{ id: 'geomopt', label: 'Geometry Optimization' }] : []),
-    { id: 'scf', label: t('progress.scf') || 'SCF (RHF)' },
-    { id: 'hessian', label: t('progress.hessian') || 'Hessian' },
-    { id: 'freq', label: 'Vibrational Analysis' },
-    { id: 'thermo', label: 'Thermochemistry' },
+    { id: 'setup', label: t('progress.setup') },
+    ...(optimizeGeom ? [{ id: 'geomopt', label: t('freq.stepGeomopt') }] : []),
+    { id: 'scf', label: t('progress.scf') },
+    { id: 'hessian', label: t('progress.hessian') },
+    { id: 'freq', label: t('freq.stepFreq') },
+    { id: 'thermo', label: t('freq.stepThermo') },
   ];
 
   const tracker = new ProgressTracker(stepDefs, () => calculator.stop());
@@ -316,7 +315,7 @@ async function runAnalysis(): Promise<void> {
     tracker.startStep('freq');
     // frequencies already computed with the Hessian
     const nVib = hess.frequencies.filter(f => f !== 0).length;
-    tracker.completeStep('freq', `${nVib} modes`);
+    tracker.completeStep('freq', tf('freq.modes', { n: nVib }));
 
     // Thermochemistry
     tracker.startStep('thermo');
@@ -360,14 +359,14 @@ function renderResults(): void {
   html += `<div style="font-size:0.78rem;margin-bottom:10px;">E<sub>elec</sub> = ${energy.toFixed(8)} Eh</div>`;
 
   // ── Frequency table ──
-  html += `<div class="section-title">Vibrational Frequencies</div>`;
-  html += '<table class="freq-table"><tr><th>#</th><th>Freq (cm\u207b\u00b9)</th><th>IR (km/mol)</th><th>Type</th></tr>';
+  html += `<div class="section-title">${t('freq.frequencies')}</div>`;
+  html += `<table class="freq-table"><tr><th>#</th><th>${t('res.colFreq')}</th><th>${t('res.colIR')}</th><th>${t('res.colType')}</th></tr>`;
   let modeIdx = 1;
   for (let i = 0; i < hess.frequencies.length; i++) {
     const f = hess.frequencies[i];
     if (f === 0) continue; // translation or rotation
     const ir = hess.intensities[i];
-    const type = f < 0 ? 'imaginary' : 'real';
+    const type = f < 0 ? t('res.imaginary') : t('res.real');
     html += `<tr${f < 0 ? ' style="color:var(--color-error)"' : ''}>`;
     html += `<td>${modeIdx++}</td><td>${Math.abs(f).toFixed(1)}</td><td>${ir.toFixed(1)}</td><td>${type}</td></tr>`;
   }
@@ -400,11 +399,11 @@ function renderResults(): void {
     const sy = (a: number) => PAD.t + (a / maxAbs) * ph;
 
     let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;background:${c.surface};border:1px solid var(--color-border);border-radius:6px;margin:8px 0;">`;
-    svg += `<text x="${W/2}" y="15" text-anchor="middle" font-size="11" fill="${c.titleSvg}" font-weight="600">IR Spectrum</text>`;
+    svg += `<text x="${W/2}" y="15" text-anchor="middle" font-size="11" fill="${c.titleSvg}" font-weight="600">${t('res.irSpectrum')}</text>`;
     svg += `<line x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H-PAD.b}" stroke="var(--color-border)"/>`;
     svg += `<line x1="${PAD.l}" y1="${H-PAD.b}" x2="${W-PAD.r}" y2="${H-PAD.b}" stroke="var(--color-border)"/>`;
-    svg += `<text x="${PAD.l+pw/2}" y="${H-5}" text-anchor="middle" font-size="9" fill="${c.dim}">Wavenumber (cm\u207b\u00b9)</text>`;
-    svg += `<text x="8" y="${PAD.t+ph/2}" text-anchor="middle" font-size="8" fill="${c.dim}" transform="rotate(-90,8,${PAD.t+ph/2})">Absorbance</text>`;
+    svg += `<text x="${PAD.l+pw/2}" y="${H-5}" text-anchor="middle" font-size="9" fill="${c.dim}">${t('res.wavenumber')}</text>`;
+    svg += `<text x="8" y="${PAD.t+ph/2}" text-anchor="middle" font-size="8" fill="${c.dim}" transform="rotate(-90,8,${PAD.t+ph/2})">${t('res.absorbance')}</text>`;
     for (let tick = 500; tick <= xMax; tick += 500) {
       if (tick < xMin) continue;
       const x = sx(tick);
@@ -425,27 +424,27 @@ function renderResults(): void {
     svg += '</svg>';
     html += svg;
   } else {
-    html += `<div style="font-size:0.78rem;color:var(--color-text-dim);margin:8px 0;padding:10px;background:var(--color-surface-alt);border-radius:6px;">No IR-active modes — homonuclear molecules (H\u2082, N\u2082, ...) have no dipole change during vibration, so infrared absorption is forbidden by symmetry.</div>`;
+    html += `<div style="font-size:0.78rem;color:var(--color-text-dim);margin:8px 0;padding:10px;background:var(--color-surface-alt);border-radius:6px;">${t('freq.noIR')}</div>`;
   }
 
   // ── Thermochemistry ──
-  html += `<div class="section-title">Thermochemistry (${th.temperature.toFixed(1)} K, ${th.pressure.toFixed(0)} atm)</div>`;
+  html += `<div class="section-title">${t('res.thermo')} (${th.temperature.toFixed(1)} K, ${th.pressure.toFixed(0)} atm)</div>`;
   html += '<table class="thermo-table">';
   const row = (label: string, val: string) => `<tr><td>${label}</td><td>${val}</td></tr>`;
-  html += row('Zero-Point Energy', `${th.ZPE.toFixed(2)} kcal/mol`);
-  html += row('Thermal Correction to Energy', `${th.thermalCorr.toFixed(6)} Eh`);
-  html += row('Thermal Correction to Enthalpy', `${th.enthalpyCorr.toFixed(6)} Eh`);
-  html += row('Thermal Correction to Gibbs', `${th.gibbsCorr.toFixed(6)} Eh`);
+  html += row(t('res.thermoZPE'), `${th.ZPE.toFixed(2)} kcal/mol`);
+  html += row(t('freq.thermalEnergy'), `${th.thermalCorr.toFixed(6)} Eh`);
+  html += row(t('freq.thermalEnthalpy'), `${th.enthalpyCorr.toFixed(6)} Eh`);
+  html += row(t('freq.thermalGibbs'), `${th.gibbsCorr.toFixed(6)} Eh`);
   html += '<tr><td colspan="2" style="border-top:1px solid var(--color-border);height:6px;"></td></tr>';
-  html += row('E + Thermal', `${th.E_tot.toFixed(6)} Eh`);
-  html += row('H (Enthalpy)', `${th.H.toFixed(6)} Eh`);
-  html += row('G (Gibbs Free Energy)', `${th.G.toFixed(6)} Eh`);
+  html += row(t('freq.eThermal'), `${th.E_tot.toFixed(6)} Eh`);
+  html += row(`H (${t('res.thermoH')})`, `${th.H.toFixed(6)} Eh`);
+  html += row(`G (${t('res.thermoG')})`, `${th.G.toFixed(6)} Eh`);
   html += '<tr><td colspan="2" style="border-top:1px solid var(--color-border);height:6px;"></td></tr>';
-  html += row('S (Total)', `${th.S_tot.toFixed(2)} cal/(mol\u00b7K)`);
-  html += row('&nbsp;&nbsp;Translational', `${th.S_trans.toFixed(2)}`);
-  html += row(`&nbsp;&nbsp;Rotational (\u03c3 = ${th.symmetryNumber})`, `${th.S_rot.toFixed(2)}`);
-  html += row('&nbsp;&nbsp;Vibrational', `${th.S_vib.toFixed(2)}`);
-  html += row('C\u1d65 (Heat Capacity)', `${th.Cv_tot.toFixed(2)} cal/(mol\u00b7K)`);
+  html += row(t('freq.sTotal'), `${th.S_tot.toFixed(2)} cal/(mol\u00b7K)`);
+  html += row(`&nbsp;&nbsp;${t('res.thermoSTrans')}`, `${th.S_trans.toFixed(2)}`);
+  html += row(`&nbsp;&nbsp;${t('res.thermoSRot')} (\u03c3 = ${th.symmetryNumber})`, `${th.S_rot.toFixed(2)}`);
+  html += row(`&nbsp;&nbsp;${t('res.thermoSVib')}`, `${th.S_vib.toFixed(2)}`);
+  html += row(`C\u1d65 (${t('res.thermoCv')})`, `${th.Cv_tot.toFixed(2)} cal/(mol\u00b7K)`);
   html += '</table>';
 
   area.innerHTML = html;

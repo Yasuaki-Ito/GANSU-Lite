@@ -99,7 +99,7 @@ function render(): void {
           <div class="opt-scenario-grid" id="scen-grid"></div>
 
           <div class="theory-row" style="margin:12px 0 8px;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
           </div>
 
           <button id="run-btn" class="opt-run-btn" ${running ? 'disabled' : ''}>

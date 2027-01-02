@@ -17,7 +17,8 @@ import { getCalibration } from '../core/calibration';
 import { toggleTheme } from './theme';
 import { renderMoleculePreview } from './moleculeViewer3D';
 import { ProgressTracker, type StepDef } from './progressTracker';
-import { t, toggleLang, initLang } from './i18n';
+import { t, tf, toggleLang, initLang } from './i18n';
+import { enhanceToggleGroup } from './radioGroup';
 import { renderHeader } from './nav';
 import type { DFTConfig } from '../core/builder';
 import type { FunctionalName } from '../core/xcFunctional';
@@ -301,7 +302,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         <select id="sample-select" title="${t('mol.sampleTip')}">
           <option value="">${t('mol.selectDefault')}</option>
         </select>
-        <label>${t('mol.xyzLabel')}</label>
+        <label for="xyz-input">${t('mol.xyzLabel')}</label>
         <textarea id="xyz-input" placeholder="${t('mol.xyzPlaceholder')}" title="${t('mol.xyzTip')}"></textarea>
         <div id="xyz-error" class="xyz-error"></div>
         <div id="mol-preview"></div>
@@ -309,7 +310,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
       </div>
       <div class="panel">
         <h2>${t('panel.settings')}</h2>
-        <label>Theory</label>
+        <label>${t('common.theory')}</label>
         <div class="backend-toggles" id="theory-toggles">
           <button type="button" class="backend-btn active" data-theory="hf">HF</button>
           <button type="button" class="backend-btn" data-theory="dft">DFT</button>
@@ -320,9 +321,9 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           <button type="button" class="backend-btn" data-basis="3-21g" title="${t('tip.321g')}">3-21G</button>
           <button type="button" class="backend-btn" data-basis="6-31g" title="${t('tip.631g')}">6-31G</button>
           <button type="button" class="backend-btn" data-basis="cc-pvdz" title="${t('tip.ccpvdz')}">cc-pVDZ</button>
-          <button type="button" class="backend-btn" data-basis="aug-cc-pvdz" title="aug-cc-pVDZ (cc-pVDZ + diffuse, for Rydberg / CT / anions)">aug-cc-pVDZ</button>
-          <button type="button" class="backend-btn" data-basis="def2-svp" title="def2-SVP (Karlsruhe split-valence + polarisation, ≈ cc-pVDZ)">def2-SVP</button>
-          <button type="button" class="backend-btn" data-basis="def2-tzvp" title="def2-TZVP (Karlsruhe triple-zeta + polarisation, common DFT standard)">def2-TZVP</button>
+          <button type="button" class="backend-btn" data-basis="aug-cc-pvdz" title="${t('tip.augccpvdz')}">aug-cc-pVDZ</button>
+          <button type="button" class="backend-btn" data-basis="def2-svp" title="${t('tip.def2svp')}">def2-SVP</button>
+          <button type="button" class="backend-btn" data-basis="def2-tzvp" title="${t('tip.def2tzvp')}">def2-TZVP</button>
         </div>
         <label title="${t('tip.purity')}">${t('set.basisPurity')}</label>
         <div class="backend-toggles" id="purity-toggles">
@@ -337,22 +338,22 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           <button type="button" class="backend-btn" data-method="ROHF" title="${t('tip.rohf')}">ROHF</button>
         </div>
         <div id="functional-row" style="display:none;">
-          <label>Functional</label>
+          <label>${t('set.functional')}</label>
           <div class="backend-toggles" id="functional-toggles">
             <button type="button" class="backend-btn active" data-functional="SVWN">SVWN</button>
             <button type="button" class="backend-btn" data-functional="BLYP">BLYP</button>
             <button type="button" class="backend-btn" data-functional="PBE">PBE</button>
             <button type="button" class="backend-btn" data-functional="PBE0">PBE0</button>
-            <button type="button" class="backend-btn" data-functional="TPSS" title="TPSS meta-GGA (τ-dependent, Tao-Perdew-Staroverov-Scuseria 2003)">TPSS</button>
+            <button type="button" class="backend-btn" data-functional="TPSS" title="${t('tip.tpss')}">TPSS</button>
             <button type="button" class="backend-btn" data-functional="B3LYP">B3LYP</button>
-            <button type="button" class="backend-btn" data-functional="CAM-B3LYP" title="CAM-B3LYP range-separated hybrid (HF exchange 19% at short range → 65% at long range, ω=0.33)">CAM-B3LYP</button>
-            <button type="button" class="backend-btn" data-functional="ωB97X-D" title="ωB97X-D long-range corrected hybrid (HF exchange 22% → 100%, ω=0.2). Its D2 dispersion term is part of the functional and is switched on automatically. Sensitive to the grid: use Medium or Fine.">ωB97X-D</button>
+            <button type="button" class="backend-btn" data-functional="CAM-B3LYP" title="${t('tip.camb3lyp')}">CAM-B3LYP</button>
+            <button type="button" class="backend-btn" data-functional="ωB97X-D" title="${t('tip.wb97xd')}">ωB97X-D</button>
           </div>
-          <label>Grid</label>
+          <label>${t('set.grid')}</label>
           <div class="backend-toggles" id="grid-toggles">
-            <button type="button" class="backend-btn" data-grid="coarse">Coarse</button>
-            <button type="button" class="backend-btn active" data-grid="medium">Medium</button>
-            <button type="button" class="backend-btn" data-grid="fine">Fine</button>
+            <button type="button" class="backend-btn" data-grid="coarse">${t('grid.coarse')}</button>
+            <button type="button" class="backend-btn active" data-grid="medium">${t('grid.medium')}</button>
+            <button type="button" class="backend-btn" data-grid="fine">${t('grid.fine')}</button>
           </div>
         </div>
         <label>${t('set.charge')}</label>
@@ -365,15 +366,15 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         </div>
         <label>${t('set.multiplicity')}</label>
         <div class="backend-toggles" id="mult-toggles">
-          <button type="button" class="backend-btn active" data-mult="1" title="${t('tip.singlet')}">Singlet</button>
-          <button type="button" class="backend-btn" data-mult="2" title="${t('tip.doublet')}">Doublet</button>
-          <button type="button" class="backend-btn" data-mult="3" title="${t('tip.triplet')}">Triplet</button>
-          <button type="button" class="backend-btn" data-mult="4" title="Quartet (S=3/2)">Quartet</button>
+          <button type="button" class="backend-btn active" data-mult="1" title="${t('tip.singlet')}">${t('mult.1')}</button>
+          <button type="button" class="backend-btn" data-mult="2" title="${t('tip.doublet')}">${t('mult.2')}</button>
+          <button type="button" class="backend-btn" data-mult="3" title="${t('tip.triplet')}">${t('mult.3')}</button>
+          <button type="button" class="backend-btn" data-mult="4" title="${t('tip.quartet')}">${t('mult.4')}</button>
         </div>
         <div id="mult-preview" class="mult-preview"></div>
         <label>${t('set.eriMethod')}</label>
         <div class="backend-toggles" id="eri-method-toggles">
-          <button type="button" class="backend-btn active" data-erimethod="auto" title="${t('tip.eriAuto')}">Auto</button>
+          <button type="button" class="backend-btn active" data-erimethod="auto" title="${t('tip.eriAuto')}">${t('common.auto')}</button>
           <button type="button" class="backend-btn" data-erimethod="stored" title="${t('tip.eriStored')}">Stored</button>
           <button type="button" class="backend-btn" data-erimethod="ri" title="${t('tip.eriRI')}">RI</button>
         </div>
@@ -384,7 +385,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         </div>
         <label>${t('set.eriBackend')}</label>
         <div class="backend-toggles" id="backend-toggles">
-          <button type="button" class="backend-btn active" data-backend="auto" title="${t('tip.backendAuto')}">Auto</button>
+          <button type="button" class="backend-btn active" data-backend="auto" title="${t('tip.backendAuto')}">${t('common.auto')}</button>
           <button type="button" class="backend-btn" data-backend="wasm" title="${t('tip.wasm')}">WASM</button>
           <button type="button" class="backend-btn" data-backend="js" title="${t('tip.js')}">JS</button>
         </div>
@@ -428,12 +429,12 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         </div>
         <label>${t('set.postHF')}</label>
         <div class="backend-toggles" id="posthf-toggles">
-          <button type="button" class="backend-btn active" data-posthf="none" title="${t('tip.none')}">None</button>
-          <span class="posthf-group-label" data-group="corr">Correlation:</span>
+          <button type="button" class="backend-btn active" data-posthf="none" title="${t('tip.none')}">${t('posthf.none')}</button>
+          <span class="posthf-group-label" data-group="corr">${t('posthf.corr')}</span>
           <button type="button" class="backend-btn" data-posthf="mp2" data-group="corr" title="${t('tip.mp2')}">MP2</button>
           <button type="button" class="backend-btn" data-posthf="mp3" data-group="corr" title="${t('tip.mp3')}">MP3</button>
           <button type="button" class="backend-btn" data-posthf="ccsd" data-group="corr" title="${t('tip.ccsd')}">CCSD</button>
-          <span class="posthf-group-label" data-group="excited">Excited:</span>
+          <span class="posthf-group-label" data-group="excited">${t('posthf.excited')}</span>
           <button type="button" class="backend-btn" data-posthf="cis" data-group="excited" title="${t('tip.cis')}">CIS</button>
           <button type="button" class="backend-btn" data-posthf="adc2" data-group="excited" title="${t('tip.adc2')}">ADC(2)</button>
         </div>
@@ -445,8 +446,8 @@ export function initApp(root: HTMLElement, restored?: PageState) {
             </select>
           </label>
           <label>${t('set.nStates')} <input type="number" id="cis-nstates" min="1" max="20" value="5" step="1" style="width:48px"></label>
-          <label id="full-casida-row" title="Solve the full Casida (RPA) eigenproblem with B coupling instead of TDA. Slightly lower excitation energies; can show triplet instabilities (negative ω²).">
-            <input type="checkbox" id="full-casida-check"> Full Casida
+          <label id="full-casida-row" title="${t('set.fullCasidaTip')}">
+            <input type="checkbox" id="full-casida-check"> ${t('set.fullCasida')}
           </label>
         </div>
         <div style="margin-top:6px;">
@@ -489,9 +490,9 @@ export function initApp(root: HTMLElement, restored?: PageState) {
   const sampleSelect = root.querySelector<HTMLSelectElement>('#sample-select')!;
   // Populate sample dropdown — molecules first, single atoms grouped in an <optgroup>
   const molGroup = document.createElement('optgroup');
-  molGroup.label = 'Molecules';
+  molGroup.label = t('mol.groupMolecules');
   const atomGroup = document.createElement('optgroup');
-  atomGroup.label = 'Atoms';
+  atomGroup.label = t('mol.groupAtoms');
   SAMPLE_MOLECULES.forEach((mol, i) => {
     const rawName = mol.xyz.split(/\r?\n/)[1]?.trim() || `Sample ${i}`;
     const atomCount = parseInt(mol.xyz.split(/\r?\n/)[0].trim(), 10) || 0;
@@ -512,19 +513,19 @@ export function initApp(root: HTMLElement, restored?: PageState) {
   function validateXYZ(text: string): string[] {
     const errors: string[] = [];
     const lines = text.split(/\r?\n/);
-    if (lines.length < 3) { errors.push('Need at least 3 lines (count, comment, atoms)'); return errors; }
+    if (lines.length < 3) { errors.push(t('xyz.tooShort')); return errors; }
     const count = parseInt(lines[0].trim(), 10);
-    if (isNaN(count) || count < 1) { errors.push('Line 1: atom count must be a positive integer'); return errors; }
-    if (lines.length - 2 < count) errors.push(`Need ${count} atom lines but only ${lines.length - 2} given`);
+    if (isNaN(count) || count < 1) { errors.push(t('xyz.badCount')); return errors; }
+    if (lines.length - 2 < count) errors.push(tf('xyz.missingAtoms', { n: count, m: lines.length - 2 }));
     const elements = ELEMENT_NAME_TO_ATOMIC_NUMBER;
     for (let i = 2; i < 2 + count && i < lines.length; i++) {
       const line = lines[i];
-      if (!line || !line.trim()) { errors.push(`Line ${i+1}: empty`); continue; }
+      if (!line || !line.trim()) { errors.push(tf('xyz.emptyLine', { line: i + 1 })); continue; }
       const parts = line.trim().split(/\s+/);
-      if (parts.length < 4) { errors.push(`Line ${i+1}: expected "Symbol x y z"`); continue; }
-      if (!(parts[0] in elements)) errors.push(`Line ${i+1}: unknown element "${parts[0]}"`);
+      if (parts.length < 4) { errors.push(tf('xyz.badLine', { line: i + 1 })); continue; }
+      if (!(parts[0] in elements)) errors.push(tf('xyz.unknownElement', { line: i + 1, v: parts[0] }));
       for (let k = 1; k <= 3; k++) {
-        if (!Number.isFinite(parseCoordinate(parts[k]))) errors.push(`Line ${i+1}: invalid coordinate "${parts[k]}"`);
+        if (!Number.isFinite(parseCoordinate(parts[k]))) errors.push(tf('xyz.badCoordinate', { line: i + 1, v: parts[k] }));
       }
     }
     return errors;
@@ -603,25 +604,21 @@ export function initApp(root: HTMLElement, restored?: PageState) {
       return;
     }
     if (nElec < 1) {
-      previewEl.textContent = `\u26a0 ${nElec} electrons (charge too high)`;
+      previewEl.textContent = `\u26a0 ${tf('mult.chargeTooHigh', { n: nElec })}`;
       previewEl.className = 'mult-preview error';
       return;
     }
     const mult = parseInt(multGroup.value, 10) || 1;
     const nUnpaired = mult - 1;
     if (!isMultiplicityPossible(nElec, mult)) {
-      previewEl.textContent = `\u26a0 ${nElec} electrons cannot be a ${multName(mult)} (mult ${mult})`;
+      previewEl.textContent = `\u26a0 ${tf('mult.impossible', { n: nElec, name: t(`mult.${mult}`).toLowerCase(), m: mult })}`;
       previewEl.className = 'mult-preview error';
       return;
     }
     const nAlpha = (nElec + nUnpaired) / 2;
     const nBeta = (nElec - nUnpaired) / 2;
-    previewEl.textContent = `\u2192 \u03b1${nAlpha} \u03b2${nBeta} (${nElec} electrons)`;
+    previewEl.textContent = `\u2192 \u03b1${nAlpha} \u03b2${nBeta} (${tf('mult.electrons', { n: nElec })})`;
     previewEl.className = 'mult-preview';
-  }
-
-  function multName(m: number): string {
-    return ['', 'singlet', 'doublet', 'triplet', 'quartet'][m] ?? `mult-${m}`;
   }
 
   // ── Generic toggle-group helper ──
@@ -741,7 +738,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
     // Dynamic label: Post-HF (HF reference) ↔ Excited states (DFT reference)
     const postHFLabelEl = postHFToggleContainer.previousElementSibling;
     if (postHFLabelEl && postHFLabelEl.tagName === 'LABEL') {
-      (postHFLabelEl as HTMLElement).textContent = isDFT ? 'Excited states' : t('set.postHF');
+      (postHFLabelEl as HTMLElement).textContent = isDFT ? t('set.excitedStates') : t('set.postHF');
     }
     // For DFT: show only CIS (becomes TDDFT) + None; hide correlation group entirely
     // For HF: show everything
@@ -785,6 +782,10 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         else if (m === 'ROHF') { btn.textContent = 'ROHF'; btn.disabled = false; }
       }
     }
+  }
+
+  for (const toggles of root.querySelectorAll<HTMLElement>('.backend-toggles')) {
+    enhanceToggleGroup(toggles, { labelledBy: toggles.previousElementSibling as HTMLElement }, '.backend-btn');
   }
 
   // ── Backend support detection ──
@@ -1268,7 +1269,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
       if (useRI) {
         const auxGBS = auxBasisMode === 'optimized' ? await loadAuxGBS(basisName) : null;
         if (auxBasisMode === 'optimized' && !auxGBS) {
-          log('Auxiliary basis file not found. Using def2-universal-jkfit instead.', 'progress');
+          log(t('log.auxMissing'), 'progress');
         }
         ri = auxGBS ? { auxGBS, auxName: AUX_BASIS_MAP[basisName] } : {};
       }
@@ -1518,16 +1519,16 @@ export function initApp(root: HTMLElement, restored?: PageState) {
                 : result.dispersionMethod === 'd3bj' ? 'D3(BJ)' : result.dispersionMethod;
       const totalWithDisp = result.totalEnergy + result.dispersionEnergy;
       const tip = result.dispersionMethod === 'd3bj'
-        ? `D3(BJ)-lite: BJ rational damping + C8 term (no CN-dependent C6)`
-        : `Grimme D2 dispersion correction (Eh)`;
+        ? t('res.dispersionD3Tip')
+        : t('res.dispersionD2Tip');
       energyRows += `
-        <tr title="${tip}"><td>${tag} dispersion</td><td>${result.dispersionEnergy.toFixed(10)} Hartree</td></tr>
-        <tr title="Total energy + ${tag} dispersion (Eh)"><td>Total + ${tag}</td><td>${totalWithDisp.toFixed(10)} Hartree</td></tr>`;
+        <tr title="${tip}"><td>${tf('res.dispersion', { tag })}</td><td>${result.dispersionEnergy.toFixed(10)} Hartree</td></tr>
+        <tr title="${tf('res.totalDispersionTip', { tag })}"><td>${tf('res.totalDispersion', { tag })}</td><td>${totalWithDisp.toFixed(10)} Hartree</td></tr>`;
     } else if (result.d2Energy != null) {
       const totalWithD2 = result.totalEnergy + result.d2Energy;
       energyRows += `
-        <tr title="Grimme D2 dispersion correction (Eh)"><td>D2 dispersion</td><td>${result.d2Energy.toFixed(10)} Hartree</td></tr>
-        <tr title="Total energy + D2 dispersion (Eh)"><td>Total + D2</td><td>${totalWithD2.toFixed(10)} Hartree</td></tr>`;
+        <tr title="${t('res.dispersionD2Tip')}"><td>${tf('res.dispersion', { tag: 'D2' })}</td><td>${result.d2Energy.toFixed(10)} Hartree</td></tr>
+        <tr title="${tf('res.totalDispersionTip', { tag: 'D2' })}"><td>${tf('res.totalDispersion', { tag: 'D2' })}</td><td>${totalWithD2.toFixed(10)} Hartree</td></tr>`;
     }
     energyRows += `<tr><td>${t('res.time')}</td><td>${elapsed} s</td></tr>`;
     energySummary.innerHTML = `<h2 title="${t('res.energySummaryTip')}">${t('res.energySummary')}</h2><table class="result-table">${energyRows}</table>`;
@@ -1681,7 +1682,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         html += '</tr>';
       }
       html += '</table>';
-      html += `<div style="margin-top:6px;font-size:0.85em;color:#888;">`;
+      html += `<div style="margin-top:6px;font-size:0.85em;color:var(--color-text-dim);">`;
       html += `${t('res.maxForce')}: ${maxForce.toFixed(6)} Eh/bohr &nbsp; ${t('res.rmsForce')}: ${rmsForce.toFixed(6)} Eh/bohr</div>`;
       gradDiv.innerHTML = html;
     } else {
@@ -1698,12 +1699,12 @@ export function initApp(root: HTMLElement, restored?: PageState) {
 
       // ── Frequency table with IR intensities ──
       let html = `<h2 title="${t('res.frequenciesTip')}">${t('res.frequencies')}</h2><table class="result-table">`;
-      html += `<tr><th>#</th><th>${t('res.colFreq')}</th>${hasIR ? '<th>IR (km/mol)</th>' : ''}<th>${t('res.colType')}</th></tr>`;
+      html += `<tr><th>#</th><th>${t('res.colFreq')}</th>${hasIR ? `<th>${t('res.colIR')}</th>` : ''}<th>${t('res.colType')}</th></tr>`;
       let modeIdx = 1;
       for (let fi = 0; fi < freqs.length; fi++) {
         const f = freqs[fi];
         if (f === 0) continue; // translation or rotation
-        const type = f < 0 ? 'imaginary' : 'real';
+        const type = f < 0 ? t('res.imaginary') : t('res.real');
         const ir = hasIR ? irInt[fi] : 0;
         html += `<tr${f < 0 ? ' style="color:var(--color-error)"' : ''}>`;
         html += `<td>${modeIdx++}</td><td>${Math.abs(f).toFixed(1)}</td>`;
@@ -1712,10 +1713,10 @@ export function initApp(root: HTMLElement, restored?: PageState) {
       }
       html += '</table>';
       if (result.zpe != null) {
-        html += `<div style="margin-top:6px;font-size:0.82em;">ZPE: ${result.zpe.toFixed(6)} Eh (${(result.zpe * 627.509).toFixed(2)} kcal/mol)</div>`;
+        html += `<div style="margin-top:6px;font-size:0.82em;">${t('res.zpe')}: ${result.zpe.toFixed(6)} Eh (${(result.zpe * 627.509).toFixed(2)} kcal/mol)</div>`;
       }
       if (imagFreqs.length > 0) {
-        html += `<div style="margin-top:4px;font-size:0.78em;color:var(--color-error);">${imagFreqs.length} imaginary freq \u2192 not a minimum</div>`;
+        html += `<div style="margin-top:4px;font-size:0.78em;color:var(--color-error);">${tf('res.notMinimum', { n: imagFreqs.length })}</div>`;
       }
 
       // ── IR Spectrum SVG (Lorentzian broadening) ──
@@ -1748,12 +1749,12 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           const sy = (a: number) => PAD.t + (a / maxAbs) * ph; // 0=top (100%T), maxAbs=bottom (0%T)
 
           let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:6px;margin-top:8px;">`;
-          svg += `<text x="${W / 2}" y="15" text-anchor="middle" font-size="11" fill="var(--color-text)" font-weight="600">IR Spectrum</text>`;
+          svg += `<text x="${W / 2}" y="15" text-anchor="middle" font-size="11" fill="var(--color-text)" font-weight="600">${t('res.irSpectrum')}</text>`;
           // Axes
           svg += `<line x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H - PAD.b}" stroke="var(--color-border)"/>`;
           svg += `<line x1="${PAD.l}" y1="${H - PAD.b}" x2="${W - PAD.r}" y2="${H - PAD.b}" stroke="var(--color-border)"/>`;
           // X axis label & ticks
-          svg += `<text x="${PAD.l + pw / 2}" y="${H - 5}" text-anchor="middle" font-size="9" fill="var(--color-text-dim)">Wavenumber (cm\u207b\u00b9)</text>`;
+          svg += `<text x="${PAD.l + pw / 2}" y="${H - 5}" text-anchor="middle" font-size="9" fill="var(--color-text-dim)">${t('res.wavenumber')}</text>`;
           for (let tick = 500; tick <= 4500; tick += 500) {
             if (tick < xMin || tick > xMax) continue;
             const x = sx(tick);
@@ -1761,7 +1762,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
             svg += `<text x="${x}" y="${H - PAD.b + 13}" text-anchor="middle" font-size="7" fill="var(--color-text-dim)">${tick}</text>`;
           }
           // Y axis label
-          svg += `<text x="8" y="${PAD.t + ph / 2}" text-anchor="middle" font-size="8" fill="var(--color-text-dim)" transform="rotate(-90,8,${PAD.t + ph / 2})">Absorbance</text>`;
+          svg += `<text x="8" y="${PAD.t + ph / 2}" text-anchor="middle" font-size="8" fill="var(--color-text-dim)" transform="rotate(-90,8,${PAD.t + ph / 2})">${t('res.absorbance')}</text>`;
           // 100% T line
           svg += `<line x1="${PAD.l}" y1="${PAD.t}" x2="${W - PAD.r}" y2="${PAD.t}" stroke="var(--color-border)" stroke-dasharray="2,3"/>`;
 
@@ -1786,7 +1787,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           svg += '</svg>';
           html += svg;
         } else {
-          html += `<div style="font-size:0.78rem;color:var(--color-text-dim);margin:6px 0;padding:8px;background:var(--color-surface-alt);border-radius:6px;">No IR-active modes \u2014 homonuclear molecules have no dipole change during vibration.</div>`;
+          html += `<div style="font-size:0.78rem;color:var(--color-text-dim);margin:6px 0;padding:8px;background:var(--color-surface-alt);border-radius:6px;">${t('res.noIR')}</div>`;
         }
       }
 
@@ -1836,7 +1837,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
         densDiv.innerHTML = '';
         const tabBar = document.createElement('div');
         tabBar.className = 'density-tabs';
-        const labels = ['Total (P\u03B1+P\u03B2)', '\u03B1 Spin', '\u03B2 Spin'];
+        const labels = [t('res.densityTotal'), t('res.alphaSpin'), t('res.betaSpin')];
         const matrices = [result.densityMatrix, result.densityMatrixAlpha!, result.densityMatrixBeta!];
         const heatmapContainer = document.createElement('div');
 
@@ -1852,6 +1853,7 @@ export function initApp(root: HTMLElement, restored?: PageState) {
           tabBar.appendChild(btn);
         });
 
+        enhanceToggleGroup(tabBar, { label: t('density.title') }, '.density-tab');
         densDiv.appendChild(tabBar);
         densDiv.appendChild(heatmapContainer);
         renderDensityHeatmap(heatmapContainer, result.densityMatrix, result.numBasis);

@@ -2,6 +2,7 @@
 
 import { t } from './i18n';
 import { enhanceRadioGroup } from './radioGroup';
+import { openModal } from './modalDialog';
 
 /* ── Covalent radii (Å) for scan-range estimation ── */
 
@@ -101,9 +102,6 @@ export function showDualPeriodicTable(
 
   const modal = document.createElement('div');
   modal.className = 'pte-modal pte-dual';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', t('opt.customSelect'));
 
   function rebuild() {
     modal.innerHTML = '';
@@ -146,13 +144,13 @@ export function showDualPeriodicTable(
 
     const cancelBtn = document.createElement('button');
     cancelBtn.className = 'pte-btn pte-btn-cancel';
-    cancelBtn.textContent = 'Cancel';
+    cancelBtn.textContent = t('progress.cancel');
     cancelBtn.addEventListener('click', () => close());
     btnRow.appendChild(cancelBtn);
 
     const okBtn = document.createElement('button');
     okBtn.className = 'pte-btn pte-btn-ok';
-    okBtn.textContent = 'OK';
+    okBtn.textContent = t('common.ok');
     okBtn.disabled = !pickA || !pickB;
     okBtn.addEventListener('click', () => {
       if (pickA && pickB) {
@@ -165,46 +163,9 @@ export function showDualPeriodicTable(
     modal.appendChild(btnRow);
   }
 
-  // Without this the dialog is a dead end for anyone not using a mouse: there is
-  // nothing focusable to reach, no way to pick an element and no way back out.
-  const previouslyFocused = document.activeElement as HTMLElement | null;
-
   function close(): void {
+    release();
     overlay.remove();
-    document.removeEventListener('keydown', onKeydown, true);
-    previouslyFocused?.focus?.();
-  }
-
-  /** Everything the dialog offers the keyboard: the two grids' tab stops and the buttons. */
-  function focusables(): HTMLElement[] {
-    return Array.from(
-      modal.querySelectorAll<HTMLElement>('[tabindex="0"], button:not([disabled])'),
-    );
-  }
-
-  function onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    // Keep Tab inside the dialog; otherwise focus wanders into the page behind
-    // it, which is still there and still clickable.
-    const stops = focusables();
-    if (stops.length === 0) return;
-    const first = stops[0], last = stops[stops.length - 1];
-    const active = document.activeElement as HTMLElement | null;
-    if (!modal.contains(active)) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    } else if (e.shiftKey && active === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && active === last) {
-      e.preventDefault();
-      first.focus();
-    }
   }
 
   rebuild();
@@ -214,7 +175,7 @@ export function showDualPeriodicTable(
     if (e.target === overlay) close();
   });
 
-  document.addEventListener('keydown', onKeydown, true);
   document.body.appendChild(overlay);
-  focusables()[0]?.focus();
+  const release = openModal(modal, t('opt.customSelect'), close);
+  modal.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
 }

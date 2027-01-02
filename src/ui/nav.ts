@@ -1,6 +1,6 @@
 /** Shared page navigation — tab bar header + footer for all GANSU Lite pages. */
 
-import { t, getLang } from './i18n';
+import { t, getLang, initLang } from './i18n';
 import { isDark } from './theme';
 import { showCiteDialog } from './citation';
 
@@ -64,6 +64,7 @@ function mountFooter(): void {
 }
 
 if (typeof document !== 'undefined') {
+  initLang(); // this runs before the page's own code
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', mountFooter);
   } else {

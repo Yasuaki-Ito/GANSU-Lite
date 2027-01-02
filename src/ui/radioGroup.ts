@@ -21,6 +21,14 @@
  */
 let pendingFocusGroup: string | null = null;
 
+/** Pages render inside click(), so what is still pending afterwards had no render to wait for;
+ *  kept, it would move the focus at some later one. */
+function clickFromKeyboard(el: HTMLElement, key: string): void {
+  pendingFocusGroup = key;
+  el.click();
+  pendingFocusGroup = null;
+}
+
 export interface RadioGroupOptions {
   /** Accessible name for the group as a whole. */
   label: string;
@@ -90,8 +98,7 @@ export function enhanceRadioGroup(container: HTMLElement, options: RadioGroupOpt
       if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar') {
         ev.preventDefault();
         if (isDisabled(el)) return;
-        pendingFocusGroup = key;
-        el.click();
+        clickFromKeyboard(el, key);
         return;
       }
 
@@ -149,8 +156,7 @@ export function enhanceRadioGroup(container: HTMLElement, options: RadioGroupOpt
       target.tabIndex = 0;
       el.tabIndex = -1;
       target.focus();
-      pendingFocusGroup = key;
-      target.click();
+      clickFromKeyboard(target, key);
     });
   });
 
@@ -166,6 +172,61 @@ export function enhanceRadioGroup(container: HTMLElement, options: RadioGroupOpt
       else requestAnimationFrame(() => toFocus.focus());
     }
   }
+}
+
+/**
+ * The same pattern for a row of buttons that stays in place: selecting one only moves a class.
+ * Call it once. Its state follows the classes, whoever changes them, and buttons may be added,
+ * hidden or disabled later.
+ */
+export function enhanceToggleGroup(
+  container: HTMLElement,
+  name: { label: string } | { labelledBy: HTMLElement },
+  itemSelector: string,
+): void {
+  injectStyles();
+  container.setAttribute('role', 'radiogroup');
+  if ('label' in name) {
+    container.setAttribute('aria-label', name.label);
+  } else {
+    name.labelledBy.id ||= `${container.id}-label`;
+    container.setAttribute('aria-labelledby', name.labelledBy.id);
+  }
+
+  const items = () => Array.from(container.querySelectorAll<HTMLButtonElement>(itemSelector));
+  const usable = (el: HTMLButtonElement) => !el.disabled && el.style.display !== 'none';
+
+  const sync = () => {
+    const all = items();
+    const tabStop = all.find(el => el.classList.contains('active') && usable(el)) ?? all.find(usable);
+    for (const el of all) {
+      el.setAttribute('role', 'radio');
+      el.setAttribute('aria-checked', String(el.classList.contains('active')));
+      el.tabIndex = el === tabStop ? 0 : -1;
+    }
+  };
+  sync();
+  new MutationObserver(sync).observe(container, {
+    subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'disabled'],
+  });
+
+  // Enter and Space already press a button
+  container.addEventListener('keydown', ev => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const all = items().filter(usable);
+    const i = all.indexOf(ev.target as HTMLButtonElement);
+    if (i < 0) return;
+    const to =
+      ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? Math.min(i + 1, all.length - 1) :
+      ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? Math.max(i - 1, 0) :
+      ev.key === 'Home' ? 0 :
+      ev.key === 'End' ? all.length - 1 : -1;
+    if (to < 0) return;
+    ev.preventDefault();
+    if (to === i) return;
+    all[to].focus();
+    all[to].click();
+  });
 }
 
 let stylesInjected = false;

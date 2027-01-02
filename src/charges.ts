@@ -195,7 +195,7 @@ function render(): void {
           </div>
 
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice)}
           </div>
 
           <button id="run-btn" class="opt-run-btn" ${running ? 'disabled' : ''}>
@@ -374,7 +374,7 @@ function renderSummary(result: ChargeResult): void {
     const color = chargeColor(q);
     html += `<tr>
       <td>${result.atomSymbols[i]}${i + 1}</td>
-      <td style="font-family:monospace;color:${color};font-weight:600">${q >= 0 ? '+' : ''}${q.toFixed(4)}</td>
+      <td style="font-family:monospace;font-weight:600"><span style="display:inline-block;width:10px;height:10px;margin-right:6px;border:1px solid var(--color-border-input);background:${color}"></span>${q >= 0 ? '+' : ''}${q.toFixed(4)}</td>
     </tr>`;
   }
 
@@ -492,7 +492,7 @@ function renderCompareChart(): void {
 
     // Value
     const vy = p.charge >= 0 ? y - 5 : y + 12;
-    svg += `<text x="${cx}" y="${vy}" text-anchor="middle" font-size="8" fill="${chargeColor(p.charge)}" font-weight="700">${p.charge >= 0 ? '+' : ''}${p.charge.toFixed(3)}</text>`;
+    svg += `<text x="${cx}" y="${vy}" text-anchor="middle" font-size="8" fill="var(--color-text)" font-weight="700">${p.charge >= 0 ? '+' : ''}${p.charge.toFixed(3)}</text>`;
 
     // Label
     svg += `<text x="${cx}" y="${mt + ph + 12}" text-anchor="middle" font-size="7.5" fill="${tc.dim}" transform="rotate(-30,${cx},${mt + ph + 12})">${p.label}</text>`;

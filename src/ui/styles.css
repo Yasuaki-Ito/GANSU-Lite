@@ -10,15 +10,15 @@
   --color-border-input: #c0c8d8;
   --color-text: #1a1a2e;
   --color-text-secondary: #606878;
-  --color-text-dim: #888888;
+  --color-text-dim: #666666;
   --color-text-muted: #505060;
   --color-text-disabled: #c0c0c0;
-  --color-accent: #0077cc;
+  --color-accent: #006ebd;
   --color-accent-hover: #005fa3;
   --color-accent-on: #ffffff;
   --color-link: #0066bb;
-  --color-converged: #008844;
-  --color-energy: #cc8800;
+  --color-converged: #007a3d;
+  --color-energy: #8f6000;
   --color-error: #cc2222;
   --color-btn-disabled: #cccccc;
   --color-drag-bg: #d0e0f0;
@@ -29,15 +29,15 @@
   --color-gap: #dd6600;
   --color-axis: #bbbbbb;
   --color-leader: #cccccc;
-  --color-label: #777777;
-  --color-hint: #999999;
+  --color-label: #666666;
+  --color-hint: #666666;
   --color-grid: #d8dce4;
   --color-title-svg: #666666;
   --color-table-border: #d0d5dd44;
-  --color-morbvis: #cc8800;
+  --color-morbvis: #8f6000;
   --color-morbvis-border: #ccaa44;
   --color-morbvis-hover: #fff8e0;
-  --color-backend-text: #8890a0;
+  --color-backend-text: #5c6475;
   --color-backend-hover-text: #3a3a4a;
   --color-backend-hover-bg: #d0d8e4;
   --color-backend-unsup-bg: #f0f0f4;
@@ -57,7 +57,7 @@
   --color-border-input: #1a4080;
   --color-text: #e0e0e0;
   --color-text-secondary: #a0a0a0;
-  --color-text-dim: #888888;
+  --color-text-dim: #9a9a9a;
   --color-text-muted: #c0c0c0;
   --color-text-disabled: #3a3a4a;
   --color-accent: #00d4ff;
@@ -77,14 +77,14 @@
   --color-axis: #555555;
   --color-leader: #444444;
   --color-label: #aaaaaa;
-  --color-hint: #666666;
+  --color-hint: #9a9a9a;
   --color-grid: #1a4080;
   --color-title-svg: #aaaaaa;
   --color-table-border: #0f346033;
   --color-morbvis: #ffcc00;
   --color-morbvis-border: #665200;
   --color-morbvis-hover: #33290a;
-  --color-backend-text: #606878;
+  --color-backend-text: #9aa6bc;
   --color-backend-hover-text: #c0c8d8;
   --color-backend-hover-bg: #1a4080;
   --color-backend-unsup-bg: #1a1a2e;
@@ -181,8 +181,19 @@ textarea {
 }
 
 select:focus, textarea:focus {
-  outline: none;
   border-color: var(--color-accent);
+}
+:is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* The name of the theory selector on the demo pages */
+.theory-row label {
+  margin: 0;
+  font-size: inherit;
+  color: inherit;
+  white-space: nowrap;
 }
 
 /* ── Run button ── */
@@ -311,7 +322,7 @@ textarea.dragover {
   color: var(--color-occupied);
 }
 .result-table tr.vir td:last-child {
-  color: var(--color-virtual);
+  color: var(--color-text-dim);
 }
 
 /* ── MOrbVis feature + Molden export ── */
@@ -334,7 +345,7 @@ textarea.dragover {
   display: inline-block;
   padding: 10px 28px;
   background: var(--color-morbvis);
-  color: #fff;
+  color: var(--color-accent-on);
   border: none;
   border-radius: 6px;
   cursor: pointer;

@@ -5,6 +5,7 @@
  */
 
 import type { Theory } from '../core/pageJob';
+import { t } from './i18n';
 
 export type TheoryChoice = Theory;
 
@@ -12,18 +13,6 @@ export type TheoryChoice = Theory;
  *  B3LYP/PBE0/TPSS = hybrid; CAM-B3LYP/ωB97X-D omitted (they need a second set of
  *  4-center integrals, too slow for the demo pages). */
 const THEORY_OPTIONS: TheoryChoice[] = ['HF', 'SVWN', 'BLYP', 'PBE', 'PBE0', 'B3LYP', 'TPSS'];
-
-const THEORY_TIPS: Record<TheoryChoice, string> = {
-  'HF': 'Hartree-Fock (no electron correlation)',
-  'SVWN': 'LDA: Slater exchange + VWN5 correlation',
-  'BLYP': 'GGA: Becke88 exchange + LYP correlation',
-  'PBE': 'GGA: Perdew-Burke-Ernzerhof exchange-correlation',
-  'PBE0': 'Hybrid GGA: 25% HF + 75% PBE exchange + PBE correlation',
-  'B3LYP': 'Hybrid GGA: 20% HF + 8% Slater + 72% B88 + 19% VWN5 + 81% LYP',
-  'TPSS': 'meta-GGA: τ-dependent exchange + TPSS correlation',
-  'CAM-B3LYP': 'Range-separated hybrid: 19% → 65% HF exchange',
-  'ωB97X-D': 'Long-range corrected hybrid: 22% → 100% HF exchange',
-};
 
 /** Display label for a theory choice. HF → "HF"; functional → "DFT/<name>". */
 export function theoryDisplayLabel(choice: TheoryChoice): string {
@@ -50,7 +39,7 @@ export function theorySelectHTML(
 ): string {
   const opts = THEORY_OPTIONS
     .filter(o => !exclude.includes(o))
-    .map(o => `<option value="${o}" title="${THEORY_TIPS[o] ?? ''}"${o === current ? ' selected' : ''}>${theoryDisplayLabel(o)}</option>`)
+    .map(o => `<option value="${o}" title="${t(`theory.${o}`)}"${o === current ? ' selected' : ''}>${theoryDisplayLabel(o)}</option>`)
     .join('');
   return `<select id="${idAttr}" class="theory-select" style="${extraStyle}">${opts}</select>`;
 }
@@ -72,8 +61,3 @@ export function wireTheorySelect(
 
 /** Iterative pages exclude TPSS — its FD-based V_xc is too slow for many SCF runs. */
 export const HEAVY_ITERATIVE_EXCLUDE: TheoryChoice[] = ['TPSS'];
-
-/** Compact label with the dropdown, for header rows. */
-export function theoryControlHTML(idAttr: string, current: TheoryChoice = 'HF'): string {
-  return `<label class="theory-ctrl">Theory ${theorySelectHTML(idAttr, current)}</label>`;
-}

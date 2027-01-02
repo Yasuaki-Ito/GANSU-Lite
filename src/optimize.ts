@@ -8,7 +8,7 @@ import { parseXYZ } from './core/parseXYZ';
 import { countElectrons, isMultiplicityPossible } from './core/molecular';
 import { theorySelectHTML, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
-import { t, initLang, toggleLang } from './ui/i18n';
+import { t, tf, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
 import { renderHeader } from './ui/nav';
 import { Cancelled, PageCalculator } from './ui/pageCalculator';
@@ -370,9 +370,9 @@ function render(): void {
           <div class="opt-basis-row" id="basis-row"></div>
 
           <h2>${t('opt.method')}</h2>
-          <div class="opt-method-row">
-            <button id="btn-rhf" class="opt-method-btn${enableRHF ? ' active' : ''}" style="--method-color:${getSeriesColor('rhf')}">${theoryMethodLabel(theoryChoice, true)}</button>
-            ${selectedScenario.category !== 'geometry' ? `<button id="btn-uhf" class="opt-method-btn${enableUHF ? ' active' : ''}" style="--method-color:${getSeriesColor('uhf')}">${theoryMethodLabel(theoryChoice, false)}</button>` : ''}
+          <div class="opt-method-row" role="group" aria-label="${t('opt.method')}">
+            <button id="btn-rhf" aria-pressed="${enableRHF}" class="opt-method-btn${enableRHF ? ' active' : ''}" style="--method-color:${getSeriesColor('rhf')}">${theoryMethodLabel(theoryChoice, true)}</button>
+            ${selectedScenario.category !== 'geometry' ? `<button id="btn-uhf" aria-pressed="${enableUHF}" class="opt-method-btn${enableUHF ? ' active' : ''}" style="--method-color:${getSeriesColor('uhf')}">${theoryMethodLabel(theoryChoice, false)}</button>` : ''}
           </div>
 
           <div class="opt-charge-row">
@@ -405,7 +405,7 @@ function render(): void {
           </div>
 
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
           </div>
 
           <button id="run-btn" class="opt-run-btn" ${running ? 'disabled' : ''}>
@@ -542,6 +542,7 @@ function render(): void {
     });
     basisRow.appendChild(btn);
   }
+  enhanceRadioGroup(basisRow as HTMLElement, { label: t('opt.basis'), itemSelector: '.opt-basis-btn' });
 
   // Method toggle buttons
   root.querySelector('#btn-rhf')!.addEventListener('click', () => {
@@ -549,12 +550,14 @@ function render(): void {
     if (enableRHF && !enableUHF) return; // must keep at least one
     enableRHF = !enableRHF;
     scanResults = []; scanDone = false; render();
+    root.querySelector<HTMLElement>('#btn-rhf')?.focus();
   });
   root.querySelector('#btn-uhf')?.addEventListener('click', () => {
     if (running) return;
     if (enableUHF && !enableRHF) return;
     enableUHF = !enableUHF;
     scanResults = []; scanDone = false; render();
+    root.querySelector<HTMLElement>('#btn-uhf')?.focus();
   });
 
   // A run reads them at every point
@@ -640,7 +643,7 @@ async function runScan(): Promise<void> {
   // Warn before launching so the user can opt out.
   if (theoryChoice !== 'HF' && enableUHF && enableRHF && paramSteps >= 15) {
     const est = Math.round(paramSteps * 2 * 8 / 60);  // ~8 s/SCF × 2 passes × steps
-    if (!confirm(`This scan combines DFT × RHF+UHF × ${paramSteps} points → estimated ~${est} min.\nProceed?`)) return;
+    if (!confirm(tf('opt.confirmSlow', { n: paramSteps, min: est }))) return;
   }
   running = true;
   stopRequested = false;
@@ -812,7 +815,7 @@ function setupScanSlider(): void {
 
   area.innerHTML = `
     <div class="walsh-slider">
-      <input type="range" id="scan-slider" min="0" max="${scanResults.length - 1}" value="${selectedScanIdx}" />
+      <input type="range" id="scan-slider" aria-label="${t('opt.param')}" min="0" max="${scanResults.length - 1}" value="${selectedScanIdx}" />
       <div class="walsh-slider-label">${fmt}${unit}</div>
     </div>`;
 
@@ -1283,7 +1286,7 @@ function injectStyles(): void {
     }
     .opt-method-btn:hover { background: color-mix(in srgb, var(--method-color) 12%, transparent); }
     .opt-method-btn.active {
-      background: var(--method-color); color: #fff;
+      background: var(--method-color); color: var(--color-accent-on);
     }
 
     .opt-charge-row {
@@ -1296,7 +1299,7 @@ function injectStyles(): void {
     .opt-charge-row input {
       width: 50px; padding: 4px 6px; border: 1px solid var(--color-border-input); border-radius: 5px;
       background: var(--color-input); color: var(--color-text); font-size: 0.8rem;
-      outline: none; font-family: monospace; text-align: center;
+      font-family: monospace; text-align: center;
     }
 
     .opt-param-form { display: flex; flex-direction: column; gap: 6px; }
@@ -1309,7 +1312,7 @@ function injectStyles(): void {
     .opt-param-form input {
       flex: 1; padding: 5px 8px; border: 1px solid var(--color-border-input); border-radius: 5px;
       background: var(--color-input); color: var(--color-text); font-size: 0.8rem;
-      outline: none; font-family: monospace;
+      font-family: monospace;
     }
     .opt-unit { font-size: 0.72rem; color: var(--color-text-dim); flex: 0 0 16px; }
 

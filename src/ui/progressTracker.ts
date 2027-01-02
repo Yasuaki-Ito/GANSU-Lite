@@ -1,6 +1,7 @@
 /** Progress tracker modal — shows calculation steps as an overlay popup */
 
 import { t } from './i18n';
+import { openModal } from './modalDialog';
 
 export interface StepDef {
   id: string;
@@ -35,6 +36,7 @@ export class ProgressTracker {
   private totalTimer: number;
   private steps: Map<string, StepState> = new Map();
   private onCancel?: () => void;
+  private releaseFocus: () => void;
 
   constructor(stepDefs: StepDef[], onCancel?: () => void) {
     this.onCancel = onCancel;
@@ -138,6 +140,7 @@ export class ProgressTracker {
 
     this.overlay.appendChild(this.card);
     document.body.appendChild(this.overlay);
+    this.releaseFocus = openModal(this.card, t('progress.title'), () => this.cancelBtn.click());
 
     // Animate in
     requestAnimationFrame(() => {
@@ -235,6 +238,7 @@ export class ProgressTracker {
     clearInterval(this.totalTimer);
     for (const s of this.steps.values()) clearInterval(s.timerHandle);
     this.overlay.classList.remove('visible');
+    this.releaseFocus();
     this.overlay.addEventListener('transitionend', () => this.overlay.remove(), { once: true });
     // Fallback removal
     setTimeout(() => { if (this.overlay.parentNode) this.overlay.remove(); }, 500);

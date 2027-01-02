@@ -9,6 +9,7 @@ import type { AccWorkerRequest, AccWorkerResponse } from './core/accuracyWorker'
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
 import { enhanceRadioGroup } from './ui/radioGroup';
+import { openModal } from './ui/modalDialog';
 import { renderHeader } from './ui/nav';
 
 // ── Molecule definitions ─────────────────────────────────────────────
@@ -248,6 +249,7 @@ function showProgressModal(): void {
 
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+  releaseModalFocus = openModal(modal, t('acc.running'), () => stopBtn.click());
 
   // Start elapsed timer — only update the elapsed text, not full innerHTML
   progressTimer = setInterval(() => {
@@ -308,7 +310,7 @@ function renderProgressModal(): void {
       rowClass = 'acc-prog-active';
     } else if (st === 'skipped') {
       icon = '<span class="acc-prog-skip">&#8212;</span>';
-      statusText = 'stopped';
+      statusText = t('acc.stopped');
       rowClass = 'acc-prog-skipped';
     } else {
       icon = '<span class="acc-prog-pending">&#9675;</span>';
@@ -363,11 +365,15 @@ function setMethodInfo(idx: number, msg: string): void {
   renderProgressModal();
 }
 
+let releaseModalFocus: (() => void) | null = null;
+
 function removeProgressModal(): void {
   if (progressTimer) {
     clearInterval(progressTimer);
     progressTimer = null;
   }
+  releaseModalFocus?.();
+  releaseModalFocus = null;
   document.getElementById('acc-progress-overlay')?.remove();
 }
 
@@ -452,12 +458,16 @@ function render(): void {
   const toggles = root.querySelector('#method-toggles')!;
   const postHFGroup = document.createElement('div');
   postHFGroup.className = 'acc-method-group';
+  postHFGroup.setAttribute('role', 'group');
+  postHFGroup.setAttribute('aria-label', 'Post-HF');
   postHFGroup.innerHTML = '<span class="acc-method-group-label">Post-HF</span>';
   const postHFBtns = document.createElement('div');
   postHFBtns.className = 'acc-method-group-btns';
   postHFGroup.appendChild(postHFBtns);
   const dftGroup = document.createElement('div');
   dftGroup.className = 'acc-method-group';
+  dftGroup.setAttribute('role', 'group');
+  dftGroup.setAttribute('aria-label', 'DFT');
   dftGroup.innerHTML = '<span class="acc-method-group-label">DFT</span>';
   const dftBtns = document.createElement('div');
   dftBtns.className = 'acc-method-group-btns';
@@ -469,9 +479,11 @@ function render(): void {
     const isOn = selectedMethods.has(m.id);
     btn.className = 'acc-method-btn' + (isOn ? ' active' : '') + (isHF ? ' always-on' : '');
     btn.textContent = m.label;
+    btn.dataset.method = m.id;
+    btn.setAttribute('aria-pressed', String(isOn));
     btn.disabled = running || isHF;
     btn.style.color = isOn ? methodColor(m.id) : '';
-    btn.title = isHF ? 'HF is always required' : '';
+    btn.title = isHF ? t('acc.hfRequired') : '';
     btn.addEventListener('click', () => {
       if (running || isHF) return;
       if (selectedMethods.has(m.id)) {
@@ -480,6 +492,7 @@ function render(): void {
         selectedMethods.add(m.id);
       }
       render();
+      root.querySelector<HTMLElement>(`[data-method="${m.id}"]`)?.focus();
     });
     if (m.type === 'hf' || m.type === 'postHF') {
       postHFBtns.appendChild(btn);
@@ -604,8 +617,8 @@ function finish(): void {
   done = true;
   // Keep modal visible briefly to show final state, then remove
   setTimeout(() => {
-    removeProgressModal();
     render();
+    removeProgressModal(); // puts the focus on the new page
   }, 600);
 }
 

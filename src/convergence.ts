@@ -112,7 +112,7 @@ function render(): void {
           <div class="opt-scenario-grid" id="mol-grid"></div>
 
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
+            <label for="theory-sel">${t('common.theory')}:</label>${theorySelectHTML('theory-sel', theoryChoice, '', HEAVY_ITERATIVE_EXCLUDE)}
           </div>
 
           <button id="run-btn" class="opt-run-btn" ${running ? 'disabled' : ''}>
@@ -195,7 +195,7 @@ async function runConvergence(): Promise<void> {
     const basisName = BASIS_LIST[i];
     // Skip slow combos: triple-zeta basis with DFT can take 1+ min/molecule
     if (isDFT && DFT_SKIP_BASIS.has(basisName)) {
-      results.push({ basis: basisName, nbasis: 0, energy: NaN, timeMs: 0, error: 'skipped (DFT × TZ too slow)' });
+      results.push({ basis: basisName, nbasis: 0, energy: NaN, timeMs: 0, error: 'conv.skippedTZ' });
       continue;
     }
     updateProgress(basisName, i, BASIS_LIST.length);
@@ -268,7 +268,7 @@ function renderTable(): void {
       html += `<tr style="color:var(--color-error)">
         <td>${r.basis}</td>
         <td></td>
-        <td colspan="2" style="font-size:0.7rem">${escapeHtml(r.error)}</td>
+        <td colspan="2" style="font-size:0.7rem">${escapeHtml(t(r.error))}</td>
       </tr>`;
     } else {
       html += `<tr${isBest ? ' style="font-weight:600"' : ''}>
