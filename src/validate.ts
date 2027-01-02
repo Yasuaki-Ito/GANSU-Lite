@@ -1103,8 +1103,13 @@ async function runDFTRefCheck(ref: DFTRefCase): Promise<CaseResults> {
     log(`  HOMO (eV): GANSU=${homoEV.toFixed(3)}  PySCF=${refHomoEV.toFixed(3)}  diff=${(homoEV - refHomoEV).toFixed(3)}`);
     const lumoEV = lumo * HA_TO_EV_LOCAL;
     const refLumoEV = ref.lumo * HA_TO_EV_LOCAL;
-    results.push(check(`LUMO (eV)`, lumoEV, refLumoEV, tolHomo));
-    log(`  LUMO (eV): GANSU=${lumoEV.toFixed(3)}  PySCF=${refLumoEV.toFixed(3)}  diff=${(lumoEV - refLumoEV).toFixed(3)}`);
+    // With a single occupied orbital tau equals tau_W = |grad rho|^2 / (8 rho), which vanishes
+    // together with grad rho at the bond midpoint and near the nuclei. The virtual levels of a
+    // meta-GGA that uses tau_W/tau are singular there: for H2 PySCF gives 12.5 eV or 169437 eV
+    // depending only on the grid, while the energy and the HOMO do not change.
+    const illDefined = hf.xcFunctional?.type === 'meta-GGA' && mol.numAlphaSpins === 1;
+    if (!illDefined) results.push(check(`LUMO (eV)`, lumoEV, refLumoEV, tolHomo));
+    log(`  LUMO (eV): GANSU=${lumoEV.toFixed(3)}  PySCF=${refLumoEV.toFixed(3)}  diff=${(lumoEV - refLumoEV).toFixed(3)}${illDefined ? '  (not compared: depends on the grid)' : ''}`);
   }
 
   const passCount = results.filter((r) => r.pass).length;
