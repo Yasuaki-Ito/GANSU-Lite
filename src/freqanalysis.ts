@@ -8,7 +8,7 @@ import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
 import { Molecular } from './core/molecular';
 import type { DFTConfig } from './core/builder';
-import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
+import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { computeHessianAuto, computeThermodynamics, getAtomicMass, type HessianResult, type ThermoData } from './core/hessian';
 import { computeRHFGradient } from './core/gradient';
@@ -213,19 +213,22 @@ function render(): void {
 
   root.querySelector('#nav-theme')!.addEventListener('click', () => { toggleTheme(); render(); });
   root.querySelector('#nav-lang')!.addEventListener('click', () => { toggleLang(); render(); });
-  const theorySel = root.querySelector<HTMLSelectElement>('#theory-sel');
-  if (theorySel) theorySel.addEventListener('change', () => {
-    theoryChoice = theorySel.value as TheoryChoice;
+  wireTheorySelect(root, 'theory-sel', running, choice => {
+    theoryChoice = choice;
+    result = null;
     // If currently selected scenario is now disabled, fall back to first 3-atom-or-less scenario
     if (theoryChoice !== 'HF' && selectedScen.atomicNumbers.length >= 4) {
       const fallback = SCENARIOS.find(s => s.atomicNumbers.length < 4);
-      if (fallback) { selectedScen = fallback; result = null; }
+      if (fallback) selectedScen = fallback;
     }
     render();
   });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runAnalysis(); });
   root.querySelector<HTMLInputElement>('#opt-geom-check')!.addEventListener('change', (e) => {
     optimizeGeom = (e.target as HTMLInputElement).checked;
+    result = null;
+    render();
+    root.querySelector<HTMLInputElement>('#opt-geom-check')?.focus();
   });
 
   if (result) renderResults();

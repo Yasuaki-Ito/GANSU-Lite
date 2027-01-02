@@ -7,7 +7,7 @@
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
 import { Molecular, betaToAlphaFor, countElectrons, isMultiplicityPossible } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
+import { theorySelectHTML, buildHFOrDFT, theoryMethodLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { UHF } from './core/uhf';
 import { Matrix } from './linalg/matrix';
@@ -575,20 +575,39 @@ function render(): void {
     scanResults = []; scanDone = false; render();
   });
 
+  // A run reads them at every point
+  for (const input of root.querySelectorAll<HTMLInputElement>('.opt-charge-row input, .opt-param-form input')) {
+    input.disabled = running;
+  }
+
+  /** Drop the scan without render(): this runs when an input loses the focus to a button that
+   *  is being pressed, and replacing that button would swallow the click */
+  const clearScan = () => {
+    scanResults = [];
+    scanDone = false;
+    root.querySelector('#graph-container')!.innerHTML = `<p class="opt-hint">${t('opt.waiting')}</p>`;
+    root.querySelector('#result-summary')!.innerHTML = '';
+    root.querySelector('#scan-slider-area')!.innerHTML = '';
+    updateMolVis([{ param: (paramMin + paramMax) / 2 }]);
+  };
+
   // Charge / Multiplicity
   root.querySelector<HTMLInputElement>('#inp-charge')!.addEventListener('change', (e) => {
     charge = parseInt((e.target as HTMLInputElement).value, 10);
+    clearScan();
   });
   root.querySelector<HTMLInputElement>('#inp-mult')!.addEventListener('change', (e) => {
     multiplicity = parseInt((e.target as HTMLInputElement).value, 10);
+    clearScan();
   });
 
   // Wire up events
   root.querySelector('#nav-theme')!.addEventListener('click', () => { toggleTheme(); render(); });
   root.querySelector('#nav-lang')!.addEventListener('click', () => { toggleLang(); render(); });
-  const theorySel = root.querySelector<HTMLSelectElement>('#theory-sel');
-  if (theorySel) theorySel.addEventListener('change', () => {
-    theoryChoice = theorySel.value as TheoryChoice;
+  wireTheorySelect(root, 'theory-sel', running, choice => {
+    theoryChoice = choice;
+    scanResults = [];
+    scanDone = false;
     render();  // refresh RHF/UHF button labels with new theory prefix
   });
   root.querySelector('#run-btn')!.addEventListener('click', runScan);

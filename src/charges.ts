@@ -7,7 +7,7 @@
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
 import { Molecular, betaToAlphaFor } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, type TheoryChoice } from './ui/theoryControls';
+import { theorySelectHTML, buildHFOrDFT, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { computeMullikenCharges, computeDipoleMoment } from './core/properties';
 import type { DipoleMoment } from './core/properties';
@@ -276,8 +276,11 @@ function render(): void {
   // Event listeners
   root.querySelector('#nav-theme')!.addEventListener('click', () => { toggleTheme(); render(); });
   root.querySelector('#nav-lang')!.addEventListener('click', () => { toggleLang(); render(); });
-  const theorySel = root.querySelector<HTMLSelectElement>('#theory-sel');
-  if (theorySel) theorySel.addEventListener('change', () => { theoryChoice = theorySel.value as TheoryChoice; });
+  wireTheorySelect(root, 'theory-sel', running, choice => {
+    theoryChoice = choice;
+    results.clear();
+    render();
+  });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runSingle(selectedMol); });
   root.querySelector('#run-all-btn')!.addEventListener('click', () => { if (!running) runAll(); });
   root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });

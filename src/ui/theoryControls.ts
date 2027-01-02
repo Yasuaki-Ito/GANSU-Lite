@@ -11,8 +11,8 @@
  *   2. When running SCF, replace
  *        const hf = buildHF(mol, 'RHF') as RHF;
  *      with
- *        const choice = (root.querySelector<HTMLSelectElement>('#theory-sel')!).value as TheoryChoice;
- *        const hf = await buildHFOrDFT(mol, basisSet, choice) as RHF;
+ *        // theoryChoice is kept up to date by wireTheorySelect(root, 'theory-sel', running, ...)
+ *        const hf = await buildHFOrDFT(mol, basisSet, theoryChoice) as RHF;
  */
 
 import type { DFTConfig, HFMethod } from '../core/builder';
@@ -71,6 +71,21 @@ export function theorySelectHTML(
     .map(o => `<option value="${o}" title="${THEORY_TIPS[o] ?? ''}"${o === current ? ' selected' : ''}>${theoryDisplayLabel(o)}</option>`)
     .join('');
   return `<select id="${idAttr}" class="theory-select" style="${extraStyle}">${opts}</select>`;
+}
+
+/** Connect the `<select>` after each render. `onChange` stores the choice, drops the results of
+ *  the old one and renders again. Locked during a run, which reads the choice at every step. */
+export function wireTheorySelect(
+  root: HTMLElement, idAttr: string, running: boolean, onChange: (choice: TheoryChoice) => void,
+): void {
+  const find = () => root.querySelector<HTMLSelectElement>(`#${idAttr}`);
+  const select = find();
+  if (!select) return;
+  select.disabled = running;
+  select.addEventListener('change', () => {
+    onChange(select.value as TheoryChoice);
+    find()?.focus(); // rendering replaced the element
+  });
 }
 
 /** Iterative pages exclude TPSS — its FD-based V_xc is too slow for many SCF runs. */

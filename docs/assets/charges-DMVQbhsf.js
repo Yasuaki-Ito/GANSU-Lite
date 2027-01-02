@@ -1,4 +1,4 @@
-import"./escapeHtml-jWC1LhoW.js";import{p as A}from"./parseXYZ-VAAom939.js";import{k as j,l as I,d as G,B as K,h as P}from"./ri-ChJ5EYmn.js";import{a as D,b as U}from"./theoryControls-cQj6sFJ8.js";import{a as Y,b as _}from"./properties-DMEEwTwf.js";import{i as V,c as Q,r as W,t as i,a as X,b as Z,g as J}from"./nav-D9Q3wrGv.js";import{e as ee}from"./radioGroup-C7LT8iiA.js";import{a as te}from"./moleculeViewer3D-B4p7jhwh.js";const z=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
+import"./escapeHtml-CiLk01gp.js";import{p as A}from"./parseXYZ-VAAom939.js";import{k as j,l as I,d as G,B as K,h as P}from"./ri-ChJ5EYmn.js";import{a as D,w as U,b as Y}from"./theoryControls-DsKcrfpx.js";import{a as _,b as V}from"./properties-DMEEwTwf.js";import{i as Q,c as W,r as X,t as s,a as Z,b as J,g as ee}from"./nav-Bui8dndb.js";import{e as te}from"./radioGroup-C7LT8iiA.js";import{a as oe}from"./moleculeViewer3D-cpxN9qsw.js";const z=[{id:"h2",labelKey:"chg.scenH2",descKey:"chg.descH2",category:"homo",charge:0,mult:1,xyz:`2
 H2
 H  0.0  0.0  0.0
 H  0.0  0.0  0.740000`},{id:"n2",labelKey:"chg.scenN2",descKey:"chg.descN2",category:"homo",charge:0,mult:1,xyz:`2
@@ -33,30 +33,30 @@ ${[0,120,240].map(r=>r*Math.PI/180).map(r=>`H  ${(1.19*Math.cos(r)).toFixed(6)} 
 HeH+
 He  0.0  0.0  0.0
 H   0.0  0.0  0.774000`},{id:"bh4",labelKey:"chg.scenBH4",descKey:"chg.descBH4",category:"ion",charge:-1,mult:1,xyz:(()=>{const e=1.255/Math.sqrt(3);return["5","BH4-","B   0.000000  0.000000  0.000000",`H   ${e.toFixed(6)}  ${e.toFixed(6)}  ${e.toFixed(6)}`,`H   ${e.toFixed(6)}  ${(-e).toFixed(6)}  ${(-e).toFixed(6)}`,`H   ${(-e).toFixed(6)}  ${e.toFixed(6)}  ${(-e).toFixed(6)}`,`H   ${(-e).toFixed(6)}  ${(-e).toFixed(6)}  ${e.toFixed(6)}`].join(`
-`)})()}],oe={homo:"chg.catHomo",hetero:"chg.catHetero",poly:"chg.catPoly",ion:"chg.catIon"};let F=z[0],f=new Map,g=!1,L=!1,C="HF";const N=new Map;async function re(t){const e=N.get(t);if(e)return e;const o=`/GANSU-Lite/basis/${t.toLowerCase()}.gbs`,r=await fetch(o);if(!r.ok)throw new Error(`Failed to load basis set: ${t}`);const n=await r.text(),a=P.fromGBS(n);return N.set(t,a),a}const m=document.getElementById("app");function v(){const t=f.has(F.id);m.innerHTML=`
+`)})()}],re={homo:"chg.catHomo",hetero:"chg.catHetero",poly:"chg.catPoly",ion:"chg.catIon"};let F=z[0],u=new Map,p=!1,C=!1,L="HF";const N=new Map;async function ne(t){const e=N.get(t);if(e)return e;const o=`/GANSU-Lite/basis/${t.toLowerCase()}.gbs`,r=await fetch(o);if(!r.ok)throw new Error(`Failed to load basis set: ${t}`);const n=await r.text(),a=P.fromGBS(n);return N.set(t,a),a}const g=document.getElementById("app");function f(){const t=u.has(F.id);g.innerHTML=`
     <div class="opt-page">
-      ${W("charges")}
+      ${X("charges")}
 
       <div class="opt-content">
         <div class="opt-panel opt-controls">
-          <h2>${i("chg.molecule")}</h2>
+          <h2>${s("chg.molecule")}</h2>
           <div class="opt-scenario-grid" id="scen-grid"></div>
 
           <div class="ladder-basis-info">
-            <span style="color:var(--color-text-dim);font-size:0.72rem">${i("chg.basis")}: STO-3G</span>
+            <span style="color:var(--color-text-dim);font-size:0.72rem">${s("chg.basis")}: STO-3G</span>
           </div>
 
           <div class="theory-row" style="margin:8px 0;display:flex;align-items:center;gap:8px;font-size:0.9rem;">
-            <span>Theory:</span>${D("theory-sel",C)}
+            <span>Theory:</span>${D("theory-sel",L)}
           </div>
 
-          <button id="run-btn" class="opt-run-btn" ${g?"disabled":""}>
-            ${g?i("chg.running"):t?i("chg.rerun"):i("chg.run")}
+          <button id="run-btn" class="opt-run-btn" ${p?"disabled":""}>
+            ${p?s("chg.running"):t?s("chg.rerun"):s("chg.run")}
           </button>
-          <button id="run-all-btn" class="opt-run-all-btn" ${g?"disabled":""}>
-            ${i("chg.runAll")}
+          <button id="run-all-btn" class="opt-run-all-btn" ${p?"disabled":""}>
+            ${s("chg.runAll")}
           </button>
-          ${g?`<button id="stop-btn" class="opt-stop-btn">${i("chg.stop")}</button>`:""}
+          ${p?`<button id="stop-btn" class="opt-stop-btn">${s("chg.stop")}</button>`:""}
 
           <div id="progress-area"></div>
           <div id="summary-area"></div>
@@ -64,31 +64,31 @@ H   0.0  0.0  0.774000`},{id:"bh4",labelKey:"chg.scenBH4",descKey:"chg.descBH4",
 
         <div class="opt-panel opt-graph-panel">
           <div id="mol-vis">
-            ${!t&&!g?`<p class="opt-hint">${i("chg.waiting")}</p>`:""}
+            ${!t&&!p?`<p class="opt-hint">${s("chg.waiting")}</p>`:""}
           </div>
           <div id="compare-chart"></div>
         </div>
       </div>
-    </div>`,de();const e=m.querySelector("#scen-grid"),o=["homo","hetero","poly","ion"];for(const n of o){const a=z.filter(x=>x.category===n);if(a.length===0)continue;const u=document.createElement("div");u.className="chg-cat-label",u.textContent=i(oe[n]),e.appendChild(u);const s=document.createElement("div");s.className="opt-category-row";for(const x of a){const h=document.createElement("div"),d=f.has(x.id);h.className="opt-scenario-card"+(x.id===F.id?" selected":"")+(d?" computed":""),h.innerHTML=`<strong>${i(x.labelKey)}</strong><span class="conv-desc">${i(x.descKey)}</span>`,h.addEventListener("click",()=>{g||(F=x,v())}),s.appendChild(h)}e.appendChild(s)}ee(e,{label:i("chg.molecule")}),m.querySelector("#nav-theme").addEventListener("click",()=>{X(),v()}),m.querySelector("#nav-lang").addEventListener("click",()=>{Z(),v()});const r=m.querySelector("#theory-sel");r&&r.addEventListener("change",()=>{C=r.value}),m.querySelector("#run-btn").addEventListener("click",()=>{g||ne(F)}),m.querySelector("#run-all-btn").addEventListener("click",()=>{g||ae()}),m.querySelector("#stop-btn")?.addEventListener("click",()=>{L=!0}),t&&(se(f.get(F.id)),ie(f.get(F.id))),f.size>1&&le()}async function E(t){const e=await re("STO-3G"),o=A(t.xyz),r=j(o,t.charge,t.mult),n=new I(o,e,t.charge,r),a=performance.now(),u=await U(n,e,C);await u.solve({eriBackend:"js"});const s=performance.now()-a,x=Y(u.density,u.overlap,n.atoms,n.atomToBasisRange),h=_(u.density,n.atoms,n.primitiveShells,n.cgtoNormalizationFactors,n.numBasis),d=[],b=[];for(const y of n.atoms)d.push(G(y.atomicNumber)),b.push({x:y.coordinate.x*K,y:y.coordinate.y*K,z:y.coordinate.z*K});return{molId:t.id,charges:Array.from(x),dipole:h,atomSymbols:d,atomCoords:b,timeMs:s}}async function ne(t){g=!0,v();try{const e=await E(t);f.set(t.id,e)}catch(e){console.error("Charge computation error:",e)}g=!1,v()}async function ae(){g=!0,L=!1,v();for(let t=0;t<z.length&&!L;t++){const e=z[t];ce(t,z.length,i(e.labelKey));try{const o=await E(e);f.set(e.id,o)}catch(o){console.error(`Error computing ${e.id}:`,o)}await new Promise(o=>setTimeout(o,0))}g=!1,v()}function ce(t,e,o){const r=m.querySelector("#progress-area");if(!r)return;const n=(t/e*100).toFixed(0);r.innerHTML=`
+    </div>`,pe();const e=g.querySelector("#scen-grid"),o=["homo","hetero","poly","ion"];for(const r of o){const n=z.filter(c=>c.category===r);if(n.length===0)continue;const a=document.createElement("div");a.className="chg-cat-label",a.textContent=s(re[r]),e.appendChild(a);const m=document.createElement("div");m.className="opt-category-row";for(const c of n){const b=document.createElement("div"),y=u.has(c.id);b.className="opt-scenario-card"+(c.id===F.id?" selected":"")+(y?" computed":""),b.innerHTML=`<strong>${s(c.labelKey)}</strong><span class="conv-desc">${s(c.descKey)}</span>`,b.addEventListener("click",()=>{p||(F=c,f())}),m.appendChild(b)}e.appendChild(m)}te(e,{label:s("chg.molecule")}),g.querySelector("#nav-theme").addEventListener("click",()=>{Z(),f()}),g.querySelector("#nav-lang").addEventListener("click",()=>{J(),f()}),U(g,"theory-sel",p,r=>{L=r,u.clear(),f()}),g.querySelector("#run-btn").addEventListener("click",()=>{p||ae(F)}),g.querySelector("#run-all-btn").addEventListener("click",()=>{p||ce()}),g.querySelector("#stop-btn")?.addEventListener("click",()=>{C=!0}),t&&(le(u.get(F.id)),se(u.get(F.id))),u.size>1&&de()}async function E(t){const e=await ne("STO-3G"),o=A(t.xyz),r=j(o,t.charge,t.mult),n=new I(o,e,t.charge,r),a=performance.now(),m=await Y(n,e,L);await m.solve({eriBackend:"js"});const c=performance.now()-a,b=_(m.density,m.overlap,n.atoms,n.atomToBasisRange),y=V(m.density,n.atoms,n.primitiveShells,n.cgtoNormalizationFactors,n.numBasis),h=[],$=[];for(const x of n.atoms)h.push(G(x.atomicNumber)),$.push({x:x.coordinate.x*K,y:x.coordinate.y*K,z:x.coordinate.z*K});return{molId:t.id,charges:Array.from(b),dipole:y,atomSymbols:h,atomCoords:$,timeMs:c}}async function ae(t){p=!0,f();try{const e=await E(t);u.set(t.id,e)}catch(e){console.error("Charge computation error:",e)}p=!1,f()}async function ce(){p=!0,C=!1,f();for(let t=0;t<z.length&&!C;t++){const e=z[t];ie(t,z.length,s(e.labelKey));try{const o=await E(e);u.set(e.id,o)}catch(o){console.error(`Error computing ${e.id}:`,o)}await new Promise(o=>setTimeout(o,0))}p=!1,f()}function ie(t,e,o){const r=g.querySelector("#progress-area");if(!r)return;const n=(t/e*100).toFixed(0);r.innerHTML=`
     <div class="opt-progress"><div class="opt-progress-bar" style="width:${n}%"></div></div>
-    <div class="opt-progress-text">${o} (${t+1}/${e})</div>`}function ie(t){const e=m.querySelector("#summary-area");if(!e)return;let o=`<div class="opt-summary">
-    <h3>${i("chg.done")}</h3>
+    <div class="opt-progress-text">${o} (${t+1}/${e})</div>`}function se(t){const e=g.querySelector("#summary-area");if(!e)return;let o=`<div class="opt-summary">
+    <h3>${s("chg.done")}</h3>
     <table>
       <tr>
-        <th>${i("chg.colAtom")}</th>
-        <th>${i("chg.colCharge")}</th>
-      </tr>`;for(let r=0;r<t.atomSymbols.length;r++){const n=t.charges[r],a=R(n);o+=`<tr>
+        <th>${s("chg.colAtom")}</th>
+        <th>${s("chg.colCharge")}</th>
+      </tr>`;for(let r=0;r<t.atomSymbols.length;r++){const n=t.charges[r],a=T(n);o+=`<tr>
       <td>${t.atomSymbols[r]}${r+1}</td>
       <td style="font-family:monospace;color:${a};font-weight:600">${n>=0?"+":""}${n.toFixed(4)}</td>
     </tr>`}o+=`</table>
     <div style="margin-top:8px;font-size:0.75rem;">
-      <span style="color:var(--color-text-dim)">${i("chg.dipole")}:</span>
+      <span style="color:var(--color-text-dim)">${s("chg.dipole")}:</span>
       <strong>${t.dipole.debye.toFixed(3)} D</strong>
     </div>
     <div style="font-size:0.68rem;color:var(--color-text-dim);margin-top:2px">
-      ${i("chg.time")}: ${t.timeMs<1e3?t.timeMs.toFixed(0)+"ms":(t.timeMs/1e3).toFixed(1)+"s"}
+      ${s("chg.time")}: ${t.timeMs<1e3?t.timeMs.toFixed(0)+"ms":(t.timeMs/1e3).toFixed(1)+"s"}
     </div>
-  </div>`,e.innerHTML=o}function R(t){const o=Math.max(-.6,Math.min(.6,t))/.6;if(o>0){const r=Math.round(255*(1-o)),n=Math.round(255*(1-o));return`rgb(${r},${n},255)`}else{const r=-o,n=Math.round(255*(1-r)),a=Math.round(255*(1-r));return`rgb(255,${n},${a})`}}function se(t){const e=m.querySelector("#mol-vis");e&&te(e,t)}function le(){const t=m.querySelector("#compare-chart");if(!t||f.size<2)return;const e=J(),o=[];for(const l of z){const c=f.get(l.id);if(!c)continue;let $=0;for(let w=1;w<c.atomSymbols.length;w++)c.atomSymbols[w]!=="H"&&c.atomSymbols[$]==="H"&&($=w);const M=c.atomSymbols[$];o.push({label:`${i(l.labelKey)} (${M})`,charge:c.charges[$]})}if(o.length<2)return;const r=560,n=200,a=82,u=20,s=28,x=60,h=r-a-u,d=n-s-x,b=Math.max(.1,...o.map(l=>Math.abs(l.charge)))*1.2,y=h/o.length,S=l=>s+d/2-l/b*(d/2);let p=`<svg width="${r}" height="${n}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r} ${n}" style="max-width:100%;margin-top:12px;">`;p+=`<rect x="${a}" y="${s}" width="${h}" height="${d}" fill="${e.surface}" rx="2"/>`;const H=S(0);p+=`<line x1="${a}" y1="${H}" x2="${a+h}" y2="${H}" stroke="${e.axis}" stroke-width="1"/>`;const q=[b*.5,-b*.5,b,-b];for(const l of q){const c=S(l);c>=s&&c<=s+d&&(p+=`<line x1="${a}" y1="${c}" x2="${a+h}" y2="${c}" stroke="${e.grid}" stroke-width="0.5"/>`,p+=`<text x="${a-6}" y="${c+3}" text-anchor="end" font-size="8" fill="${e.dim}">${l>=0?"+":""}${l.toFixed(2)}</text>`)}p+=`<text x="${a-6}" y="${H+3}" text-anchor="end" font-size="8" fill="${e.dim}">0</text>`,p+=`<line x1="${a}" y1="${s}" x2="${a}" y2="${s+d}" stroke="${e.axis}" stroke-width="1"/>`;for(let l=0;l<o.length;l++){const c=o[l],$=a+y*l+y/2,M=a+y*l+y*.2,w=y*.6,k=S(c.charge),T=R(c.charge);c.charge>=0?p+=`<rect x="${M}" y="${k}" width="${w}" height="${H-k}" fill="${T}" opacity="0.85" rx="2"/>`:p+=`<rect x="${M}" y="${H}" width="${w}" height="${k-H}" fill="${T}" opacity="0.85" rx="2"/>`;const O=c.charge>=0?k-5:k+12;p+=`<text x="${$}" y="${O}" text-anchor="middle" font-size="8" fill="${R(c.charge)}" font-weight="700">${c.charge>=0?"+":""}${c.charge.toFixed(3)}</text>`,p+=`<text x="${$}" y="${s+d+12}" text-anchor="middle" font-size="7.5" fill="${e.dim}" transform="rotate(-30,${$},${s+d+12})">${c.label}</text>`}p+=`<text x="${a+h/2}" y="16" text-anchor="middle" font-size="11" font-weight="600" fill="${e.titleSvg}">${i("chg.compareTitle")}</text>`,p+=`<text x="14" y="${s+d/2}" text-anchor="middle" font-size="9" fill="${e.dim}" transform="rotate(-90,14,${s+d/2})">${i("chg.yCharge")}</text>`,p+="</svg>",t.innerHTML=p}let B=!1;function de(){if(B)return;B=!0;const t=document.createElement("style");t.textContent=`
+  </div>`,e.innerHTML=o}function T(t){const o=Math.max(-.6,Math.min(.6,t))/.6;if(o>0){const r=Math.round(255*(1-o)),n=Math.round(255*(1-o));return`rgb(${r},${n},255)`}else{const r=-o,n=Math.round(255*(1-r)),a=Math.round(255*(1-r));return`rgb(255,${n},${a})`}}function le(t){const e=g.querySelector("#mol-vis");e&&oe(e,t)}function de(){const t=g.querySelector("#compare-chart");if(!t||u.size<2)return;const e=ee(),o=[];for(const l of z){const i=u.get(l.id);if(!i)continue;let v=0;for(let w=1;w<i.atomSymbols.length;w++)i.atomSymbols[w]!=="H"&&i.atomSymbols[v]==="H"&&(v=w);const M=i.atomSymbols[v];o.push({label:`${s(l.labelKey)} (${M})`,charge:i.charges[v]})}if(o.length<2)return;const r=560,n=200,a=82,m=20,c=28,b=60,y=r-a-m,h=n-c-b,$=Math.max(.1,...o.map(l=>Math.abs(l.charge)))*1.2,x=y/o.length,S=l=>c+h/2-l/$*(h/2);let d=`<svg width="${r}" height="${n}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r} ${n}" style="max-width:100%;margin-top:12px;">`;d+=`<rect x="${a}" y="${c}" width="${y}" height="${h}" fill="${e.surface}" rx="2"/>`;const H=S(0);d+=`<line x1="${a}" y1="${H}" x2="${a+y}" y2="${H}" stroke="${e.axis}" stroke-width="1"/>`;const q=[$*.5,-$*.5,$,-$];for(const l of q){const i=S(l);i>=c&&i<=c+h&&(d+=`<line x1="${a}" y1="${i}" x2="${a+y}" y2="${i}" stroke="${e.grid}" stroke-width="0.5"/>`,d+=`<text x="${a-6}" y="${i+3}" text-anchor="end" font-size="8" fill="${e.dim}">${l>=0?"+":""}${l.toFixed(2)}</text>`)}d+=`<text x="${a-6}" y="${H+3}" text-anchor="end" font-size="8" fill="${e.dim}">0</text>`,d+=`<line x1="${a}" y1="${c}" x2="${a}" y2="${c+h}" stroke="${e.axis}" stroke-width="1"/>`;for(let l=0;l<o.length;l++){const i=o[l],v=a+x*l+x/2,M=a+x*l+x*.2,w=x*.6,k=S(i.charge),R=T(i.charge);i.charge>=0?d+=`<rect x="${M}" y="${k}" width="${w}" height="${H-k}" fill="${R}" opacity="0.85" rx="2"/>`:d+=`<rect x="${M}" y="${H}" width="${w}" height="${k-H}" fill="${R}" opacity="0.85" rx="2"/>`;const O=i.charge>=0?k-5:k+12;d+=`<text x="${v}" y="${O}" text-anchor="middle" font-size="8" fill="${T(i.charge)}" font-weight="700">${i.charge>=0?"+":""}${i.charge.toFixed(3)}</text>`,d+=`<text x="${v}" y="${c+h+12}" text-anchor="middle" font-size="7.5" fill="${e.dim}" transform="rotate(-30,${v},${c+h+12})">${i.label}</text>`}d+=`<text x="${a+y/2}" y="16" text-anchor="middle" font-size="11" font-weight="600" fill="${e.titleSvg}">${s("chg.compareTitle")}</text>`,d+=`<text x="14" y="${c+h/2}" text-anchor="middle" font-size="9" fill="${e.dim}" transform="rotate(-90,14,${c+h/2})">${s("chg.yCharge")}</text>`,d+="</svg>",t.innerHTML=d}let B=!1;function pe(){if(B)return;B=!0;const t=document.createElement("style");t.textContent=`
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: var(--color-bg);
@@ -206,4 +206,4 @@ H   0.0  0.0  0.774000`},{id:"bh4",labelKey:"chg.scenBH4",descKey:"chg.descBH4",
       .opt-content { flex-direction: column; }
       .opt-controls { flex: none; }
     }
-  `,document.head.appendChild(t)}V();Q();v();
+  `,document.head.appendChild(t)}Q();W();f();

@@ -8,7 +8,7 @@ import { parseXYZ } from './core/parseXYZ';
 import { atomicNumberToElementName, BOHR_TO_ANGSTROM } from './core/constants';
 import { BasisSet } from './core/basisSet';
 import { Molecular } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
+import { theorySelectHTML, buildHFOrDFT, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { computeRHFGradient } from './core/gradient';
 // Hessian import kept for potential future use
@@ -341,8 +341,13 @@ function gdiisExtrapolate(n: number): Float64Array | null {
 
 // ── Optimization loop ────────────────────────────────────────────────
 
+function clearRun(): void {
+  steps = []; done = false; converged = false; selectedIdx = 0;
+}
+
 async function runOptimization(): Promise<void> {
-  running = true; stopRequested = false; steps = []; done = false; converged = false; selectedIdx = 0;
+  clearRun();
+  running = true; stopRequested = false;
   gdiisHistory.length = 0;
   render();
 
@@ -657,7 +662,7 @@ function render(): void {
     card.innerHTML = `<strong>${t(scen.labelKey)}</strong><span class="conv-desc">${t(scen.descKey)}</span>`;
     card.addEventListener('click', () => {
       if (running) return;
-      selectedScen = scen; steps = []; done = false; converged = false; selectedIdx = 0; geomViewer = null;
+      selectedScen = scen; clearRun(); geomViewer = null;
       render();
     });
     grid.appendChild(card);
@@ -680,16 +685,20 @@ function render(): void {
     btn.addEventListener('click', () => {
       if (running) return;
       selectedAlgo = btn.dataset.algo as AlgoId;
-      for (const b of root.querySelectorAll('.gopt-algo-btn')) b.classList.remove('active');
-      btn.classList.add('active');
+      clearRun();
+      render();
+      root.querySelector<HTMLButtonElement>(`[data-algo="${selectedAlgo}"]`)?.focus();
     });
   }
 
   // Events
   root.querySelector('#nav-theme')!.addEventListener('click', () => { toggleTheme(); render(); });
   root.querySelector('#nav-lang')!.addEventListener('click', () => { toggleLang(); render(); });
-  const theorySel = root.querySelector<HTMLSelectElement>('#theory-sel');
-  if (theorySel) theorySel.addEventListener('change', () => { theoryChoice = theorySel.value as TheoryChoice; });
+  wireTheorySelect(root, 'theory-sel', running, choice => {
+    theoryChoice = choice;
+    clearRun();
+    render();
+  });
   root.querySelector('#run-btn')!.addEventListener('click', () => {
     if (!running) { maxIter = +(root.querySelector<HTMLInputElement>('#max-iter')?.value ?? 50); runOptimization(); }
   });

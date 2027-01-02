@@ -267,7 +267,30 @@ H   0.303   5.408  -2.508` },
   { charge: 0, xyz: `1\nArgon (Ar)\nAr  0.0  0.0  0.0` },
 ];
 
-export function initApp(root: HTMLElement) {
+/** What survives rebuilding the page in the other language */
+interface PageState {
+  xyz: string;
+  toggles: Record<string, string>; // selected button of each group, by the id of the group
+  fields: Record<string, string | boolean>; // values of the inputs and selects, by id
+  autoUHF: boolean;
+  autoD2: boolean;
+  log: string;
+  lastResult: LastResult | null;
+  scrollY: number;
+}
+
+interface LastResult {
+  result: WorkerResult;
+  atoms: ReturnType<typeof parseXYZ>;
+  elapsed: string;
+  iterations: Array<{ iter: number; deltaE: number }>;
+  theory: string;
+  basis: string;
+  charge: number;
+  multiplicity: number;
+}
+
+export function initApp(root: HTMLElement, restored?: PageState) {
   initLang();
   root.innerHTML = `
     ${renderHeader('calc')}
@@ -446,7 +469,7 @@ export function initApp(root: HTMLElement) {
     <progress id="eri-progress" max="100" value="0" style="display:none;"></progress>
     <div class="output-panel" id="output"></div>
     <div id="results-panel" class="results-panel" style="display:none;">
-      <h2>${t('panel.results')}</h2>
+      <h2>${t('panel.results')} <span id="results-conditions" class="results-conditions"></span></h2>
       <div class="results-grid">
         <div class="panel" id="energy-summary"></div>
         <div class="panel" id="orbital-diagram"></div>
@@ -844,21 +867,62 @@ export function initApp(root: HTMLElement) {
       .map(x => ({ label: `${x.count}${x.label}`, nBasis: x.nBasis }));
   }
 
-  /** Recompute numBasis and enable/disable post-HF buttons */
-  async function updatePostHFButtons() {
-    const xyzText = xyzInput.value.trim();
-    if (!xyzText) {
-      for (const btn of postHFGroup.btns) {
-        const m = btn.dataset.posthf ?? 'none';
-        if (m === 'none') continue;
-        btn.disabled = true;
-        btn.classList.add('unsupported');
+  /** Enable the calculations the method can do, and show the size of the molecule */
+  function updatePostHFButtons() {
+    const isRI = eriMethodGroup.value === 'ri';
+    const method = methodGroup.value;
+    const isDFT = theoryGroup.value === 'dft';
+    const isEmpty = !xyzInput.value.trim();
+    for (const btn of postHFGroup.btns) {
+      const m = btn.dataset.posthf ?? 'none';
+      // RI availability: MP2 supported for RHF/UHF, everything else unsupported
+      const riUnsupported = isRI && m !== 'none' && (
+        m === 'mp3' || m === 'ccsd' ||
+        (m === 'mp2' && method === 'ROHF')
+      );
+      // CIS only available for RHF
+      const cisUnsupported = (m === 'cis' || m === 'adc2') && method !== 'RHF';
+      // DFT hides everything but TDDFT: a hidden button must not stay selected
+      const dftUnsupported = isDFT && m !== 'none' && m !== 'cis';
+      const unsupported = riUnsupported || cisUnsupported || dftUnsupported || (isEmpty && m !== 'none');
+      btn.disabled = unsupported;
+      btn.classList.toggle('unsupported', unsupported);
+      // If currently selected button becomes disabled, fall back to 'none'
+      if (unsupported && btn.classList.contains('active')) {
+        btn.classList.remove('active');
+        const noneBtn = Array.from(postHFGroup.btns).find((b: HTMLButtonElement) => b.dataset.posthf === 'none');
+        if (noneBtn) noneBtn.classList.add('active');
+        postHFGroup.value = 'none';
+        cisOptionsDiv.style.display = 'none';
       }
-      molInfo.innerHTML = '';
-      return;
     }
+
+    // Gradient & Hessian: available for RHF (HF) and RKS (closed-shell DFT)
+    // For DFT, Hessian is numerical (FD of analytic KS gradient) — slower but correct
+    const gradCheck = root.querySelector<HTMLInputElement>('#gradient-check')!;
+    const hessCheck = root.querySelector<HTMLInputElement>('#hessian-check')!;
+    const gradientSupported = method === 'RHF';
+    const hessianSupported = method === 'RHF';
+    gradCheck.disabled = !gradientSupported;
+    hessCheck.disabled = !hessianSupported;
+    if (!gradientSupported) gradCheck.checked = false;
+    if (!hessianSupported) hessCheck.checked = false;
+    // Visually grey out the labels when unsupported
+    const gradLabel = gradCheck.parentElement;
+    const hessLabel = hessCheck.parentElement;
+    if (gradLabel) gradLabel.classList.toggle('opt-disabled', !gradientSupported);
+    if (hessLabel) hessLabel.classList.toggle('opt-disabled', !hessianSupported);
+    void updateMolInfo();
+  }
+
+  let molInfoRequest = 0; // only the latest may write: the basis set files can arrive in any order
+  async function updateMolInfo() {
+    const request = ++molInfoRequest;
+    const xyzText = xyzInput.value.trim();
+    if (!xyzText) { molInfo.innerHTML = ''; return; }
     try {
       const gbsText = await loadGBS(basisGroup.value);
+      if (request !== molInfoRequest) return;
       const atoms = parseXYZ(xyzText);
       const basisSet = applyPurity(BasisSet.fromGBS(gbsText));
       const charge = parseInt(chargeGroup.value, 10);
@@ -867,46 +931,6 @@ export function initApp(root: HTMLElement) {
       const mol = new Molecular(atoms, basisSet, charge, betaToAlpha);
       // Size of the variational basis — the spherical count when d/f are pure.
       const n = mol.numSpherical;
-
-      const isRI = eriMethodGroup.value === 'ri';
-      const method = methodGroup.value;
-      for (const btn of postHFGroup.btns) {
-        const m = btn.dataset.posthf ?? 'none';
-        // RI availability: MP2 supported for RHF/UHF, everything else unsupported
-        const riUnsupported = isRI && m !== 'none' && (
-          m === 'mp3' || m === 'ccsd' ||
-          (m === 'mp2' && method === 'ROHF')
-        );
-        // CIS only available for RHF
-        const cisUnsupported = (m === 'cis' || m === 'adc2') && method !== 'RHF';
-        const unsupported = riUnsupported || cisUnsupported;
-        btn.disabled = unsupported;
-        btn.classList.toggle('unsupported', unsupported);
-        // If currently selected button becomes disabled, fall back to 'none'
-        if (unsupported && btn.classList.contains('active')) {
-          btn.classList.remove('active');
-          const noneBtn = Array.from(postHFGroup.btns).find((b: HTMLButtonElement) => b.dataset.posthf === 'none');
-          if (noneBtn) noneBtn.classList.add('active');
-          postHFGroup.value = 'none';
-          cisOptionsDiv.style.display = 'none';
-        }
-      }
-
-      // Gradient & Hessian: available for RHF (HF) and RKS (closed-shell DFT)
-      // For DFT, Hessian is numerical (FD of analytic KS gradient) — slower but correct
-      const gradCheck = root.querySelector<HTMLInputElement>('#gradient-check')!;
-      const hessCheck = root.querySelector<HTMLInputElement>('#hessian-check')!;
-      const gradientSupported = method === 'RHF';
-      const hessianSupported = method === 'RHF';
-      gradCheck.disabled = !gradientSupported;
-      hessCheck.disabled = !hessianSupported;
-      if (!gradientSupported) gradCheck.checked = false;
-      if (!hessianSupported) hessCheck.checked = false;
-      // Visually grey out the labels when unsupported
-      const gradLabel = gradCheck.parentElement;
-      const hessLabel = hessCheck.parentElement;
-      if (gradLabel) gradLabel.classList.toggle('opt-disabled', !gradientSupported);
-      if (hessLabel) hessLabel.classList.toggle('opt-disabled', !hessianSupported);
 
       // Build enriched molecule info table
       const nAtoms = atoms.length;
@@ -939,7 +963,8 @@ export function initApp(root: HTMLElement) {
 
       molInfo.innerHTML = html;
     } catch {
-      // Parse error — leave buttons as-is
+      // Being edited, or the basis set lacks an element: do not go on showing the previous molecule
+      if (request === molInfoRequest) molInfo.innerHTML = '';
     }
   }
 
@@ -961,21 +986,73 @@ export function initApp(root: HTMLElement) {
 
   // Theme toggle
   const themeBtn = root.querySelector<HTMLButtonElement>('#nav-theme')!;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let lastResultData: any = null;
+  let lastResultData: LastResult | null = null;
   themeBtn.addEventListener('click', () => {
     const next = toggleTheme();
     themeBtn.textContent = next === 'dark' ? '\u2600' : '\u263E';
     if (lastResultData && resultsPanel.style.display !== 'none') {
-      showResultsFromData(lastResultData.result, lastResultData.atoms, lastResultData.elapsed, lastResultData.iterations);
+      showResultsFromData(lastResultData);
     }
   });
 
-  // Language toggle — rebuild entire UI
+  const toggleGroups = () => [...root.querySelectorAll<HTMLElement>('.controls .backend-toggles')];
+  const fields = () => [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.controls input[id], .controls select[id]')];
+  const isCheckbox = (el: Element): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'checkbox';
+  /** The data attribute that holds the value of a button, such as data-basis */
+  const toggleValue = (btn: HTMLElement) =>
+    Object.entries(btn.dataset).find(([key]) => key !== 'group')?.[1] ?? '';
+
+  function saveState(): PageState {
+    return {
+      xyz: xyzInput.value,
+      toggles: Object.fromEntries(toggleGroups().flatMap(g => {
+        const active = g.querySelector<HTMLElement>('.backend-btn.active');
+        return active ? [[g.id, toggleValue(active)]] : [];
+      })),
+      fields: Object.fromEntries(fields().map(el => [el.id, isCheckbox(el) ? el.checked : el.value])),
+      autoUHF, autoD2,
+      log: output.innerHTML,
+      lastResult: resultsPanel.style.display !== 'none' ? lastResultData : null,
+      scrollY: window.scrollY,
+    };
+  }
+
+  function restoreState(state: PageState) {
+    xyzInput.value = state.xyz;
+    // The buttons depend on each other: the electrons decide the multiplicities on offer, these the
+    // method, and the method the calculations; the auxiliary bases come with the RI button
+    const order = ['basis-toggles', 'charge-toggles', 'mult-toggles', 'method-toggles', 'theory-toggles', 'eri-method-toggles'];
+    const ids = [...order, ...Object.keys(state.toggles).filter(id => !order.includes(id) && id !== 'dispersion-toggles'),
+      'dispersion-toggles']; // last, as choosing ωB97X-D switches D2 on
+    updateMolPreview();
+    for (const id of ids) {
+      const btn = [...root.querySelectorAll<HTMLButtonElement>(`#${id} .backend-btn`)]
+        .find(b => toggleValue(b) === state.toggles[id]);
+      if (btn && !btn.classList.contains('active')) btn.click();
+    }
+    autoUHF = state.autoUHF;
+    autoD2 = state.autoD2;
+    for (const el of fields()) {
+      const value = state.fields[el.id];
+      if (value === undefined) continue;
+      if (isCheckbox(el)) el.checked = value as boolean;
+      else el.value = value as string;
+    }
+    output.innerHTML = state.log;
+    lastResultData = state.lastResult;
+    if (lastResultData) showResultsFromData(lastResultData);
+    window.scrollTo(0, state.scrollY);
+  }
+
+  // Language toggle — rebuild entire UI, with the input and the results
   const langBtn = root.querySelector<HTMLButtonElement>('#nav-lang')!;
   langBtn.addEventListener('click', () => {
+    const state = saveState();
+    // What is still pending here would write into the new page
+    if (xyzDebounce !== null) clearTimeout(xyzDebounce);
+    molInfoRequest++;
     toggleLang();
-    initApp(root);
+    initApp(root, state);
   });
 
   // Live-update preview as user edits XYZ (debounced)
@@ -1011,11 +1088,13 @@ export function initApp(root: HTMLElement) {
 
   // Pre-fill Water (index 10)
   xyzInput.value = SAMPLE_MOLECULES[10].xyz;
+  if (restored) restoreState(restored);
+  else updateMolPreview();
   updatePostHFButtons();
-  updateMolPreview();
 
   runBtn.addEventListener('click', async () => {
     runBtn.disabled = true;
+    langBtn.disabled = true; // rebuilding the page would lose the run
     output.textContent = '';
     resultsPanel.style.display = 'none';
     eriProgress.style.display = 'none';
@@ -1093,7 +1172,7 @@ export function initApp(root: HTMLElement) {
         gridLevel: gridGroup.value as GridLevel,
       } : undefined;
 
-      const theoryLabel = isDFT ? `${functionalGroup.value}/${method === 'RHF' ? 'RKS' : 'UKS'}` : method;
+      const theoryLabel = isDFT ? `${functionalGroup.value}/${method.replace('HF', 'KS')}` : method;
       const eriLabel = eriMethod === 'ri' ? 'RI' : eriMethod === 'auto' ? 'Auto' : 'Stored';
       log(`Theory: ${theoryLabel}  Basis: ${basisName}  Charge: ${charge}  Mult: ${multiplicity}  Guess: ${initialGuess.toUpperCase()}  ERI: ${eriLabel}  SCF: ${scfAccelMethod.toUpperCase()}${isDFT ? `  Grid: ${gridGroup.value}` : ''}${runMP2 ? '  +MP2' : ''}${runMP3 ? '  +MP3' : ''}${runCCSD ? '  +CCSD' : ''}${runCIS ? `  +${isDFT ? 'TDDFT' : 'CIS'}(${excitedTriplet ? 'T' : 'S'})` : ''}${runADC2 ? '  +ADC(2)' : ''}${runGradient ? '  +Grad' : ''}${runHessian ? '  +Hessian' : ''}`, 'progress');
 
@@ -1222,8 +1301,11 @@ export function initApp(root: HTMLElement) {
       }
       log(`Time: ${elapsed} s`, 'converged');
 
-      lastResultData = { result: workerResult, atoms, elapsed, iterations: iterHistory };
-      showResultsFromData(workerResult, atoms, elapsed, iterHistory);
+      lastResultData = {
+        result: workerResult, atoms, elapsed, iterations: iterHistory,
+        theory: theoryLabel, basis: basisName, charge, multiplicity,
+      };
+      showResultsFromData(lastResultData);
 
       // Close modal after brief delay so user sees final state
       setTimeout(() => tracker?.close(), 600);
@@ -1241,6 +1323,7 @@ export function initApp(root: HTMLElement) {
       }
     } finally {
       runBtn.disabled = false;
+      langBtn.disabled = false;
     }
   });
 
@@ -1333,13 +1416,11 @@ export function initApp(root: HTMLElement) {
     return { promise, cancel: () => cancelFn() };
   }
 
-  function showResultsFromData(
-    result: WorkerResult,
-    atoms: ReturnType<typeof parseXYZ>,
-    elapsed: string,
-    iterations: Array<{ iter: number; deltaE: number }>,
-  ) {
+  function showResultsFromData({ result, atoms, elapsed, iterations, ...run }: LastResult) {
     resultsPanel.style.display = 'block';
+    // The settings above may have been changed since
+    root.querySelector('#results-conditions')!.textContent =
+      `${run.theory} / ${run.basis} / ${t('set.charge')} ${run.charge} / ${t('set.multiplicity')} ${run.multiplicity}`;
 
     // Energy summary
     const energySummary = root.querySelector<HTMLDivElement>('#energy-summary')!;

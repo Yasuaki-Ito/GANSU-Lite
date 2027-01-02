@@ -151,6 +151,7 @@ let selectedMol = MOLECULES[0];
 let selectedBasis = 'STO-3G';
 let selectedMethods = new Set(ALL_METHODS.map(m => m.id)); // all enabled by default
 let results: AccResult[] = [];
+let runMethods: MethodDef[] = []; // methods of the run the results come from: the columns of the chart
 let running = false;
 let stopRequested = false;
 let done = false;
@@ -441,7 +442,10 @@ function render(): void {
   // Basis select
   root.querySelector('#basis-select')!.addEventListener('change', (e) => {
     selectedBasis = (e.target as HTMLSelectElement).value;
+    results = [];
+    done = false;
     render();
+    root.querySelector<HTMLSelectElement>('#basis-select')?.focus();
   });
 
   // Method toggle buttons
@@ -507,6 +511,7 @@ async function runAccuracy(): Promise<void> {
   running = true;
   stopRequested = false;
   results = [];
+  runMethods = ALL_METHODS.filter(m => selectedMethods.has(m.id));
   done = false;
   render();
   showProgressModal();
@@ -652,7 +657,7 @@ function renderGraph(): void {
   container.innerHTML = renderEnergyChart() + renderDiffChart();
 }
 
-/** Chart 1: Energy level comparison — all 8 methods with group separator */
+/** Chart 1: Energy level comparison — one column per method of the run, with group separator */
 function renderEnergyChart(): string {
   const tc = getThemeColors();
 
@@ -669,8 +674,7 @@ function renderEnergyChart(): string {
 
   const toY = (e: number) => mt + ph - ((e - eLow) / (eHigh - eLow)) * ph;
 
-  const n = results.length;
-  const barW = pw / ALL_METHODS.length;
+  const barW = pw / runMethods.length;
 
   let svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" style="max-width:100%;">`;
 
@@ -685,15 +689,17 @@ function renderEnergyChart(): string {
     svg += `<text x="${ml - 6}" y="${yy + 3}" text-anchor="end" font-size="9" fill="${tc.dim}">${yVal.toFixed(4)}</text>`;
   }
 
-  // Group separator: vertical dashed line between CCSD and SVWN (between index 3 and 4)
-  const sepX = ml + barW * 4;
-  svg += `<line x1="${sepX}" y1="${mt}" x2="${sepX}" y2="${mt + ph}" stroke="${tc.grid}" stroke-width="1" stroke-dasharray="4,3"/>`;
+  // Group separator: vertical dashed line between the post-HF and the DFT methods
+  const nPostHF = runMethods.filter(m => m.type !== 'dft').length;
+  const nDFT = runMethods.length - nPostHF;
+  const sepX = ml + barW * nPostHF;
+  if (nDFT > 0) svg += `<line x1="${sepX}" y1="${mt}" x2="${sepX}" y2="${mt + ph}" stroke="${tc.grid}" stroke-width="1" stroke-dasharray="4,3"/>`;
 
   // Group labels at the bottom
-  const postHFCenter = ml + barW * 2;
-  const dftCenter = ml + barW * 6;
+  const postHFCenter = ml + barW * nPostHF / 2;
+  const dftCenter = ml + barW * (nPostHF + nDFT / 2);
   svg += `<text x="${postHFCenter}" y="${height - 4}" text-anchor="middle" font-size="9" fill="${tc.dim}" font-weight="600">Post-HF</text>`;
-  svg += `<text x="${dftCenter}" y="${height - 4}" text-anchor="middle" font-size="9" fill="${tc.dim}" font-weight="600">DFT</text>`;
+  if (nDFT > 0) svg += `<text x="${dftCenter}" y="${height - 4}" text-anchor="middle" font-size="9" fill="${tc.dim}" font-weight="600">DFT</text>`;
 
   // Axes
   svg += `<line x1="${ml}" y1="${mt}" x2="${ml}" y2="${mt + ph}" stroke="${tc.axis}" stroke-width="1"/>`;
@@ -701,8 +707,8 @@ function renderEnergyChart(): string {
 
   // Draw bars and energy levels for each method
   const hfEnergy = results[0].totalEnergy;
-  for (let i = 0; i < n; i++) {
-    const r = results[i];
+  for (const [k, r] of results.entries()) {
+    const i = runMethods.indexOf(r.method);
     const color = methodColor(r.method.id);
     const cx = ml + barW * i + barW / 2;
     const y = toY(r.totalEnergy);
@@ -734,8 +740,9 @@ function renderEnergyChart(): string {
     }
 
     // Connecting dashed line within same group
-    if (i > 0 && i !== 4) {
-      const prevY = toY(results[i - 1].totalEnergy);
+    const prev = results[k - 1];
+    if (prev && prev.method === runMethods[i - 1] && i !== nPostHF) {
+      const prevY = toY(prev.totalEnergy);
       const prevCx = ml + barW * (i - 1) + barW / 2;
       svg += `<line x1="${prevCx}" y1="${prevY}" x2="${cx}" y2="${y}" stroke="${tc.grid}" stroke-width="1" stroke-dasharray="4,3"/>`;
     }

@@ -7,7 +7,7 @@
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
 import { Molecular, betaToAlphaFor } from './core/molecular';
-import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, type TheoryChoice } from './ui/theoryControls';
+import { theorySelectHTML, buildHFOrDFT, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { RHF } from './core/rhf';
 import { initTheme, toggleTheme, isDark, getThemeColors } from './ui/theme';
 import { t, initLang, toggleLang } from './ui/i18n';
@@ -165,8 +165,12 @@ function render(): void {
   // Event listeners
   root.querySelector('#nav-theme')!.addEventListener('click', () => { toggleTheme(); render(); });
   root.querySelector('#nav-lang')!.addEventListener('click', () => { toggleLang(); render(); });
-  const theorySel = root.querySelector<HTMLSelectElement>('#theory-sel');
-  if (theorySel) theorySel.addEventListener('change', () => { theoryChoice = theorySel.value as TheoryChoice; });
+  wireTheorySelect(root, 'theory-sel', running, choice => {
+    theoryChoice = choice;
+    data = [];
+    done = false;
+    render();
+  });
   root.querySelector('#run-btn')!.addEventListener('click', () => { if (!running) runWalsh(); });
   root.querySelector('#stop-btn')?.addEventListener('click', () => { stopRequested = true; });
 

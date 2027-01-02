@@ -276,6 +276,9 @@ textarea.dragover {
 .results-panel {
   margin-top: 20px;
 }
+.results-conditions {
+  font-size: 0.78rem; font-weight: 400; color: var(--color-text-dim); text-transform: none;
+}
 .results-panel > h2 {
   font-size: 1.1rem;
   color: var(--color-accent);
