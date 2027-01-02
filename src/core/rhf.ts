@@ -1,6 +1,7 @@
 /** RHF/RKS (Restricted Hartree-Fock / Restricted Kohn-Sham) */
 
 import { HF } from './hf';
+import type { XCFunctional } from './xcFunctional';
 import type { Atom, PrimitiveShell, ShellTypeInfo, BasisRange } from './types';
 import { Matrix, type FloatArray, copyToFloatArray } from '../linalg/matrix';
 import { jacobiEigen } from '../linalg/eigendecomposition';
@@ -183,9 +184,7 @@ export class RHF extends HF {
           this.densityMatrix, this.coreHamiltonianMatrix,
           this.coefficientMatrix, this.numAlphaSpins, hfExchangeFraction,
         );
-        if (xc) {
-          this.adjustFockForHybrid(hfExchangeFraction);
-        }
+        if (this._lastVxc) for (let k = 0; k < n * n; k++) this.fockMatrix.data[k] += this._lastVxc.data[k];
       }
       return;
     }
@@ -225,8 +224,12 @@ export class RHF extends HF {
       return;
     }
 
-    // HF or hybrid DFT with stored ERIs
-    // Try WASM Fock kernel
+    if (xc) {
+      this.fockMatrix = this.hybridFockFromStoredERIs(xc);
+      return;
+    }
+
+    // HF: try WASM Fock kernel
     if (this.eriBackend !== 'js' && isWasmAvailable()) {
       const result = computeFockRhfWasm(
         this.eri.data, this.densityMatrix.data,
@@ -234,7 +237,6 @@ export class RHF extends HF {
       );
       if (result) {
         this.fockMatrix = new Matrix(n, n, result);
-        if (xc) this.adjustFockForHybrid(hfExchangeFraction);
         return;
       }
     }
@@ -257,60 +259,35 @@ export class RHF extends HF {
       }
     }
     this.fockMatrix = F;
-    if (xc) this.adjustFockForHybrid(hfExchangeFraction);
   }
 
-  /** For hybrid DFT: adjust F = H + J + a0*K → F = H + J + a0*K + V_xc
-   *  Since the standard code computes F = H + J - 0.5*K, we need:
-   *  F_hybrid = F_HF + (a0 - 1) * (-0.5*K) + V_xc = F_HF + (1-a0)*0.5*K_contribution + V_xc
-   *  Easier: F_hybrid = H + J + a0*K + V_xc
-   *  K_contribution = F_HF - H - J, so K = -2 * (F_HF - H - J - (-0.5*K)) ... this is circular.
-   *  Instead: rebuild with exchange scaling factor. */
-  private adjustFockForHybrid(hfExchangeFraction: number) {
-    if (!this._lastVxc) return;
+  /** F = H + J − ½·α·K − ½·β·K_LR + V_xc, where the long-range part is that of the
+   *  range-separated hybrids */
+  private hybridFockFromStoredERIs(xc: XCFunctional): Matrix {
     const n = this.numBasis;
-    // F_HF = H + J - 0.5*K
-    // F_DFT = H + J + a0*(-0.5*K) + V_xc = F_HF + (a0 - 1)*(-0.5*K) + V_xc
-    // where -0.5*K = F_HF - (H + J)
-    // So we need J separately. For simplicity, extract K from F_HF:
-    // K_contribution = F_HF - H - J_built
-    // This requires J... let's compute J separately for hybrids.
-
-    // Recompute F = H + J + a0*(-0.5*K) + V_xc using stored ERIs
-    if (this.eri) {
-      const rs = this._xcFunctional?.rangeSeparation;
-      const beta = rs?.beta ?? 0;
-      const F = new Matrix(n, n);
-      for (let i = 0; i < n; i++) {
-        for (let j = i; j < n; j++) {
-          let J = 0, K = 0, KLR = 0;
-          for (let k = 0; k < n; k++) {
-            for (let l = 0; l < n; l++) {
-              const Pkl = this.densityMatrix.get(k, l);
-              if (Math.abs(Pkl) < 1e-10) continue;
-              J += Pkl * this.eri.get(i, j, k, l);
-              K += Pkl * this.eri.get(i, k, j, l);
-              if (beta !== 0 && this._eriLR) {
-                KLR += Pkl * this._eriLR.get(i, k, j, l);
-              }
-            }
+    const beta = xc.rangeSeparation?.beta ?? 0;
+    const F = new Matrix(n, n);
+    for (let i = 0; i < n; i++) {
+      for (let j = i; j < n; j++) {
+        let J = 0, K = 0, KLR = 0;
+        for (let k = 0; k < n; k++) {
+          for (let l = 0; l < n; l++) {
+            const Pkl = this.densityMatrix.get(k, l);
+            if (Math.abs(Pkl) < 1e-10) continue;
+            J += Pkl * this.eri.get(i, j, k, l);
+            K += Pkl * this.eri.get(i, k, j, l);
+            if (beta !== 0 && this._eriLR) KLR += Pkl * this._eriLR.get(i, k, j, l);
           }
-          // RSH: F = H + J - 0.5*α*K - 0.5*β*K_LR + V_xc
-          const val = this.coreHamiltonianMatrix.get(i, j) + J
-            - 0.5 * hfExchangeFraction * K
-            - 0.5 * beta * KLR;
-          F.set(i, j, val);
-          F.set(j, i, val);
         }
-      }
-      for (let k = 0; k < n * n; k++) F.data[k] += this._lastVxc.data[k];
-      this.fockMatrix = F;
-    } else {
-      // RI: the exchange was scaled when F was built
-      for (let k = 0; k < n * n; k++) {
-        this.fockMatrix.data[k] += this._lastVxc.data[k];
+        const val = this.coreHamiltonianMatrix.get(i, j) + J
+          - 0.5 * xc.exactExchangeFraction * K
+          - 0.5 * beta * KLR;
+        F.set(i, j, val);
+        F.set(j, i, val);
       }
     }
+    if (this._lastVxc) for (let k = 0; k < n * n; k++) F.data[k] += this._lastVxc.data[k];
+    return F;
   }
 
   private _lastVxc?: Matrix;

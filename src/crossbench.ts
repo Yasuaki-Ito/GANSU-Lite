@@ -9,6 +9,7 @@
  * - JSON + CSV export (clipboard + download)
  */
 
+import { loadBasisGBS } from './ui/basisLoader';
 import { parseXYZ } from './core/parseXYZ';
 import { BasisSet } from './core/basisSet';
 import { Molecular } from './core/molecular';
@@ -53,10 +54,7 @@ O   0.000000   0.000000  -1.160000`;
 const basisCache = new Map<string, BasisSet>();
 async function loadBasis(name: string): Promise<BasisSet> {
   if (basisCache.has(name)) return basisCache.get(name)!;
-  const url = `${import.meta.env.BASE_URL}basis/${name}.gbs`;
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Failed to load basis ${name}: ${r.status}`);
-  const bs = BasisSet.fromGBS(await r.text());
+  const bs = BasisSet.fromGBS(await loadBasisGBS(name));
   basisCache.set(name, bs);
   return bs;
 }

@@ -4,6 +4,7 @@
  * Preset molecules only (safe computation times).
  */
 
+import { injectPageStyles } from './ui/pageStyles';
 import { theorySelectHTML, theoryDisplayLabel, HEAVY_ITERATIVE_EXCLUDE, wireTheorySelect, type TheoryChoice } from './ui/theoryControls';
 import { computeThermodynamics, type HessianResult, type ThermoData } from './core/hessian';
 import { initTheme, toggleTheme, getThemeColors } from './ui/theme';
@@ -87,56 +88,85 @@ let elapsed = '';
 
 // ── Styles ───────────────────────────────────────────────────────────
 
-let stylesInjected = false;
 function injectStyles(): void {
-  if (stylesInjected) return;
-  stylesInjected = true;
-  const style = document.createElement('style');
-  style.textContent = `
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: var(--color-bg); color: var(--color-text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; }
-    .opt-page { max-width: 980px; margin: 0 auto; padding: 16px 20px; }
-    .opt-content { display: flex; gap: 20px; }
-    .opt-panel { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 10px; padding: 16px 18px; }
-    .opt-controls { flex: 0 0 260px; }
-    .opt-results-panel { flex: 1; min-width: 0; }
-    .opt-controls h2 {
-      font-size: 0.72rem; font-weight: 600; color: var(--color-text-secondary);
-      text-transform: uppercase; letter-spacing: 0.04em; margin: 10px 0 5px; }
-    .opt-controls h2:first-child { margin-top: 0; }
-    .opt-scenario-grid { display: flex; flex-direction: column; gap: 5px; }
-    .opt-scenario-card {
-      padding: 7px 12px; border: 2px solid var(--color-border); border-radius: 8px;
-      cursor: pointer; transition: all 0.15s; display: flex; align-items: baseline; gap: 8px; }
-    .opt-scenario-card:hover { background: var(--color-surface-alt); border-color: var(--color-text-dim); }
-    .opt-scenario-card.selected { border-color: var(--color-accent); background: var(--color-surface-alt); box-shadow: 0 0 0 1px var(--color-accent); }
-    .opt-scenario-card.disabled { opacity: 0.4; cursor: not-allowed; }
-    .opt-scenario-card.disabled:hover { background: transparent; border-color: var(--color-border); }
-    .opt-scenario-card strong { font-size: 0.85rem; white-space: nowrap; }
-    .conv-desc { font-size: 0.7rem; color: var(--color-text-dim); }
-    .est-time { font-size: 0.65rem; color: var(--color-text-dim); margin-left: auto; }
+  injectPageStyles('compact', `
+    .opt-controls {
+      flex: 0 0 260px;
+    }
+    .opt-results-panel {
+      flex: 1;
+      min-width: 0;
+    }
+    .opt-scenario-card.disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    .opt-scenario-card.disabled:hover {
+      background: transparent;
+      border-color: var(--color-border);
+    }
+    .est-time {
+      font-size: 0.65rem;
+      color: var(--color-text-dim);
+      margin-left: auto;
+    }
     .opt-run-btn {
-      width: 100%; margin-top: 12px; padding: 10px; border: none; border-radius: 8px;
-      font-size: 0.85rem; font-weight: 600; cursor: pointer;
-      background: var(--color-accent); color: var(--color-accent-on); transition: background 0.15s; }
-    .opt-run-btn:hover:not([disabled]) { background: var(--color-accent-hover); }
-    .opt-run-btn[disabled] { opacity: 0.6; cursor: not-allowed; }
-    .opt-progress { height: 6px; background: var(--color-progress-bg, #e0e4ea); border-radius: 3px; margin-top: 10px; overflow: hidden; }
-    .opt-progress-bar { height: 100%; background: var(--color-accent); border-radius: 3px; transition: width 0.2s ease; }
-    .opt-progress-text { font-size: 0.72rem; color: var(--color-text-dim); text-align: center; margin-top: 4px; }
-    .opt-hint { color: var(--color-text-dim); font-size: 0.85rem; padding: 40px 20px; text-align: center; }
-    .freq-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; margin-bottom: 10px; }
-    .freq-table th, .freq-table td { padding: 3px 6px; text-align: left; border-bottom: 1px solid var(--color-border); }
-    .freq-table th { font-size: 0.7rem; color: var(--color-text-dim); font-weight: 500; }
-    .thermo-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
-    .thermo-table td { padding: 2px 6px; }
-    .thermo-table td:first-child { color: var(--color-text-dim); }
-    .section-title { font-size: 0.82rem; font-weight: 600; margin: 12px 0 6px; color: var(--color-text); }
-    .section-title:first-child { margin-top: 0; }
-    @media (max-width: 700px) { .opt-content { flex-direction: column; } .opt-controls { flex: none; } }
-  `;
-  document.head.appendChild(style);
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--color-accent);
+      color: var(--color-accent-on);
+      transition: background 0.15s;
+    }
+    .opt-hint {
+      color: var(--color-text-dim);
+      font-size: 0.85rem;
+      padding: 40px 20px;
+      text-align: center;
+    }
+    .freq-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+      margin-bottom: 10px;
+    }
+    .freq-table th,
+    .freq-table td {
+      padding: 3px 6px;
+      text-align: left;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .freq-table th {
+      font-size: 0.7rem;
+      color: var(--color-text-dim);
+      font-weight: 500;
+    }
+    .thermo-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+    .thermo-table td {
+      padding: 2px 6px;
+    }
+    .thermo-table td:first-child {
+      color: var(--color-text-dim);
+    }
+    .section-title {
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin: 12px 0 6px;
+      color: var(--color-text);
+    }
+    .section-title:first-child {
+      margin-top: 0;
+    }
+  `);
 }
 
 // ── Main render ──────────────────────────────────────────────────────

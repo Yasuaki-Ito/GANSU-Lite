@@ -1,4 +1,5 @@
-/** SVG-based density matrix heatmap with blue-white-red divergent colormap */
+/** Density matrix heatmap with blue-white-red divergent colormap: the cells are one canvas image
+ *  inside an SVG with the labels, so the number of elements does not grow with the basis */
 
 import { getThemeColors } from './theme';
 import { t } from './i18n';
@@ -37,17 +38,8 @@ export function renderDensityHeatmap(
   svg += `<rect width="${svgW}" height="${svgH}" fill="${tc.surface}"/>`;
 
   // Heatmap cells
-  for (let i = 0; i < numBasis; i++) {
-    for (let j = 0; j < numBasis; j++) {
-      const raw = densityData[i * numBasis + j];
-      const v = raw / maxAbs; // [-1, 1]
-      const x = ml + j * cellW;
-      const y = mt + i * cellH;
-      svg += `<rect x="${x}" y="${y}" width="${Math.ceil(cellW)}" height="${Math.ceil(cellH)}" fill="${divergentColor(v)}">`;
-      svg += `<title>P[${i + 1},${j + 1}] = ${raw.toFixed(6)}</title>`;
-      svg += `</rect>`;
-    }
-  }
+  const image = cellImage(densityData, numBasis, maxAbs, Math.ceil(2 * size / numBasis));
+  svg += `<image href="${image}" x="${ml}" y="${mt}" width="${size}" height="${size}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
 
   // Axis labels
   const fontSize = Math.min(9, Math.max(6, cellH * 0.8));
@@ -70,7 +62,34 @@ export function renderDensityHeatmap(
   }
 
   svg += '</svg>';
-  container.innerHTML = `<h2 title="${t('density.titleTip')}">${t('density.title')}</h2>${svg}`;
+  container.innerHTML = `<h2 title="${t('density.titleTip')}">${t('density.title')}</h2>${svg}`
+    + `<div class="density-readout">${t('density.hover')}</div>`;
+
+  // Value under the pointer
+  const readout = container.querySelector<HTMLElement>('.density-readout')!;
+  const cells = container.querySelector<SVGImageElement>('image')!;
+  cells.addEventListener('pointermove', e => {
+    const box = cells.getBoundingClientRect();
+    const index = (offset: number, length: number) =>
+      Math.max(0, Math.min(numBasis - 1, Math.floor(offset / length * numBasis)));
+    const i = index(e.clientY - box.top, box.height), j = index(e.clientX - box.left, box.width);
+    readout.textContent = `P[${i + 1},${j + 1}] = ${densityData[i * numBasis + j].toFixed(6)}`;
+  });
+  cells.addEventListener('pointerleave', () => { readout.textContent = t('density.hover'); });
+}
+
+/** The matrix as a PNG data URL with `cell` × `cell` pixels per element */
+function cellImage(data: number[], n: number, maxAbs: number, cell: number): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n * cell;
+  const ctx = canvas.getContext('2d')!;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      ctx.fillStyle = divergentColor(data[i * n + j] / maxAbs);
+      ctx.fillRect(j * cell, i * cell, cell, cell);
+    }
+  }
+  return canvas.toDataURL();
 }
 
 /** Blue-White-Red divergent colormap. v in [-1, 1]. */

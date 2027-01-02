@@ -9,6 +9,7 @@ import { buildHF, type DFTConfig } from './builder';
 import { RHF } from './rhf';
 import { computeRHFGradient } from './gradient';
 import { computeDipoleMoment } from './properties';
+import { jacobiRotations } from '../linalg/eigendecomposition';
 import { computeDipoleIntegrals } from './integralsDipole';
 import { traceProduct } from '../linalg/matmul';
 import { computeFullAnalyticalHessian } from './analyticalHessian';
@@ -624,49 +625,14 @@ export function computeThermodynamics(
   };
 }
 
-export function jacobiEigen(A: Float64Array, n: number): { eigenvalues: Float64Array; eigenvectors: Float64Array } {
-  // Work on a copy
+/** Eigenvalues (unsorted) and eigenvectors (columns) of a symmetric n × n matrix */
+function jacobiEigen(A: Float64Array, n: number): { eigenvalues: Float64Array; eigenvectors: Float64Array } {
   const a = Float64Array.from(A);
-  const v = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) v[i * n + i] = 1; // identity
-
-  const maxIter = 100 * n * n;
-  for (let sweep = 0; sweep < maxIter; sweep++) {
-    // Find largest off-diagonal element
-    let maxVal = 0, p = 0, q = 1;
-    for (let i = 0; i < n; i++)
-      for (let j = i + 1; j < n; j++) {
-        const val = Math.abs(a[i * n + j]);
-        if (val > maxVal) { maxVal = val; p = i; q = j; }
-      }
-    if (maxVal < 1e-14) break;
-
-    // Compute rotation
-    const app = a[p * n + p], aqq = a[q * n + q], apq = a[p * n + q];
-    const theta = 0.5 * Math.atan2(2 * apq, app - aqq);
-    const c = Math.cos(theta), s = Math.sin(theta);
-
-    // Update A
-    for (let i = 0; i < n; i++) {
-      if (i === p || i === q) continue;
-      const aip = a[i * n + p], aiq = a[i * n + q];
-      a[i * n + p] = a[p * n + i] = c * aip + s * aiq;
-      a[i * n + q] = a[q * n + i] = -s * aip + c * aiq;
-    }
-    a[p * n + p] = c * c * app + 2 * s * c * apq + s * s * aqq;
-    a[q * n + q] = s * s * app - 2 * s * c * apq + c * c * aqq;
-    a[p * n + q] = a[q * n + p] = 0;
-
-    // Update eigenvectors
-    for (let i = 0; i < n; i++) {
-      const vip = v[i * n + p], viq = v[i * n + q];
-      v[i * n + p] = c * vip + s * viq;
-      v[i * n + q] = -s * vip + c * viq;
-    }
+  const V = jacobiRotations(a, n, 1e-14);
+  const eigenvalues = new Float64Array(n), eigenvectors = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    eigenvalues[i] = a[i * n + i];
+    for (let j = 0; j < n; j++) eigenvectors[i * n + j] = V[j * n + i];
   }
-
-  const eigenvalues = new Float64Array(n);
-  for (let i = 0; i < n; i++) eigenvalues[i] = a[i * n + i];
-
-  return { eigenvalues, eigenvectors: v };
+  return { eigenvalues, eigenvectors };
 }

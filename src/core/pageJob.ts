@@ -10,7 +10,7 @@ import type { UHF } from './uhf';
 import { RIData, defaultAuxBasis } from './ri';
 import { atomicNumberToElementName } from './constants';
 import { Matrix } from '../linalg/matrix';
-import { computeMullikenCharges, computeDipoleMoment, type DipoleMoment } from './properties';
+import { computeMullikenCharges, computeMolecularDipole, type DipoleMoment } from './properties';
 import { computeRHFGradient } from './gradient';
 import { computeHessianAuto, type HessianResult } from './hessian';
 import { initWasm, getActiveBackend } from './eriWasm';
@@ -127,7 +127,7 @@ async function runSCF(job: SCFPageJob, emit: (e: PageEvent) => void): Promise<SC
     density: (method === 'UHF' ? [(hf as UHF).densityAlphaMatrix, (hf as UHF).densityBetaMatrix] : [hf.density])
       .map(P => Float64Array.from(P.data)),
     charges: Array.from(computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange)),
-    dipole: computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, n),
+    dipole: computeMolecularDipole(hf.density, mol),
     gradient: job.gradient ? computeRHFGradient(
       mol.primitiveShells, mol.atoms, mol.cgtoNormalizationFactors, n, mol.numAlphaSpins,
       hf.density, (hf as RHF).coefficients, (hf as RHF).orbitalEnergies, undefined,

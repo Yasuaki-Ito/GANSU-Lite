@@ -11,7 +11,6 @@ import { boysAll } from './boys';
 import { osVRR, hrrEval, eri1DIndex } from './integrals2e';
 import { ERIStored } from './eri';
 import { Matrix } from '../linalg/matrix';
-// jacobiEigenAsync no longer needed — using Cholesky decomposition instead
 import { BasisSet, ContractedGauss, ElementBasisSet } from './basisSet';
 import { DEF2_UNIVERSAL_JKFIT } from './jkfitBasis';
 import { atomicNumberToElementName, ELEMENT_NAME_TO_ATOMIC_NUMBER } from './constants';

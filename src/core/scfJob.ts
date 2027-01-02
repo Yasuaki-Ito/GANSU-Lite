@@ -9,7 +9,7 @@ import type { HFMethod, DFTConfig } from './builder';
 import { RHF } from './rhf';
 import { UHF } from './uhf';
 import { ROHF } from './rohf';
-import { computeMullikenCharges, computeDipoleMoment, computeS2, computeLowdinCharges, computeWibergBondOrder, computeEnergyComponents } from './properties';
+import { computeMullikenCharges, computeMolecularDipole, type DipoleMoment, computeS2, computeLowdinCharges, computeWibergBondOrder, computeEnergyComponents } from './properties';
 import { computeMP2Energy, computeUMP2Energy, computeROMP2Energy } from './mp2';
 import { computeDispersion, type DispersionMethod } from './dispersion';
 import { computeCCSDEnergy, computeUCCSDEnergy, computeROCCSDEnergy, CCSD_NOT_CONVERGED } from './ccsd';
@@ -87,7 +87,7 @@ export interface WorkerResult {
   gridPoints?: number;
   orbitalEnergies: number[];
   mullikenCharges: number[];
-  dipole: { x: number; y: number; z: number; total: number; debye: number };
+  dipole: DipoleMoment;
   numOccupied: number;
   numBasis: number;
   /** Functions actually in the variational basis (spherical count when pure). */
@@ -291,7 +291,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
     // Post-SCF properties
     let orbitalEnergies: number[] = [];
     let mullikenCharges: number[] = [];
-    let dipole = { x: 0, y: 0, z: 0, total: 0, debye: 0 };
+    let dipole: DipoleMoment = { x: 0, y: 0, z: 0, total: 0, debye: 0 };
     let numOccupied = 0;
 
     let mp2Energy: number | undefined;
@@ -315,7 +315,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       numOccupied = mol.numAlphaSpins;
       const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
       mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
+      dipole = computeMolecularDipole(hf.density, mol);
 
       const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 
@@ -531,7 +531,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       numOccupied = mol.numAlphaSpins;
       const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
       mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
+      dipole = computeMolecularDipole(hf.density, mol);
 
       const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 
@@ -601,7 +601,7 @@ export async function runSCFJob(request: WorkerRequest, post: (msg: WorkerRespon
       numOccupied = mol.numAlphaSpins;
       const charges = computeMullikenCharges(hf.density, hf.overlap, mol.atoms, mol.atomToBasisRange);
       mullikenCharges = Array.from(charges);
-      dipole = computeDipoleMoment(hf.density, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
+      dipole = computeMolecularDipole(hf.density, mol);
 
       const useWasmPH = isWasmAvailable() && mol.numBasis >= WASM_POSTHF_THRESHOLD;
 

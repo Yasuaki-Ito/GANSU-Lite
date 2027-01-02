@@ -6,6 +6,7 @@ import { matmul, traceProduct } from '../linalg/matmul';
 import { jacobiEigen } from '../linalg/eigendecomposition';
 import { computeDipoleIntegrals } from './integralsDipole';
 import type { PrimitiveShell } from './types';
+import type { Molecular } from './molecular';
 
 /** Mulliken population analysis.
  *  q_A = Z_A - Σ_{μ∈A} (P·S)_{μμ}
@@ -37,12 +38,15 @@ export interface DipoleMoment {
   z: number;
   total: number;  // a.u.
   debye: number;  // Debye
+  /** Reference point in bohr, for ions (without charge the dipole does not depend on it) */
+  origin?: { x: number; y: number; z: number };
 }
 
 const AU_TO_DEBYE = 2.5417464;
 
 /** Compute electric dipole moment: μ = Σ_A Z_A·R_A - Tr(P·D)
- *  where D_x, D_y, D_z are the dipole integral matrices. */
+ *  where D_x, D_y, D_z are the dipole integral matrices. The reference point is the coordinate
+ *  origin, which the derivatives for the IR intensities need to stay in place. */
 export function computeDipoleMoment(
   densityMatrix: Matrix,
   atoms: Atom[],
@@ -78,6 +82,25 @@ export function computeDipoleMoment(
   const total = Math.sqrt(x * x + y * y + z * z);
 
   return { x, y, z, total, debye: total * AU_TO_DEBYE };
+}
+
+/** Dipole moment to report for a molecule. That of an ion depends on the reference point; taken
+ *  from the centre of the nuclear charges it does not change when the ion is moved. */
+export function computeMolecularDipole(densityMatrix: Matrix, mol: Molecular): DipoleMoment {
+  const d = computeDipoleMoment(densityMatrix, mol.atoms, mol.primitiveShells, mol.cgtoNormalizationFactors, mol.numBasis);
+  let Z = 0, x = 0, y = 0, z = 0;
+  for (const { atomicNumber, coordinate } of mol.atoms) {
+    Z += atomicNumber;
+    x += atomicNumber * coordinate.x;
+    y += atomicNumber * coordinate.y;
+    z += atomicNumber * coordinate.z;
+  }
+  const charge = Z - mol.numElectrons;
+  if (charge === 0) return d;
+  const origin = { x: x / Z, y: y / Z, z: z / Z };
+  const dx = d.x - charge * origin.x, dy = d.y - charge * origin.y, dz = d.z - charge * origin.z;
+  const total = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  return { x: dx, y: dy, z: dz, total, debye: total * AU_TO_DEBYE, origin };
 }
 
 // ---------------------------------------------------------------------------

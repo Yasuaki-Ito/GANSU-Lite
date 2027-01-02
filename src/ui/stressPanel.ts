@@ -9,6 +9,7 @@
  * after every point, so even a whole-tab crash leaves a usable record.
  */
 
+import { loadBasisGBS } from './basisLoader';
 import { gatherDeviceInfo, type DeviceInfo } from '../core/deviceInfo';
 import { STRESS_SERIES, type StressSeries } from '../core/stressGeometries';
 import type { StressRequest, StressResponse, MemoryProbeRequest, ProbeVerdict, ProbeStage } from '../core/stressWorker';
@@ -689,12 +690,6 @@ function setStatus(s: string): void {
   if (el) el.textContent = s;
 }
 
-async function fetchBasisGBS(): Promise<string> {
-  const r = await fetch(`${import.meta.env.BASE_URL}basis/${BASIS_NAME}.gbs`);
-  if (!r.ok) throw new Error(`Cannot load basis ${BASIS_NAME}: HTTP ${r.status}`);
-  return r.text();
-}
-
 function parseLadder(raw: string, fallback: number[]): number[] {
   const xs = raw.split(/[,\s]+/).map(s => parseInt(s, 10)).filter(n => Number.isFinite(n) && n > 0);
   return xs.length ? xs : fallback;
@@ -719,7 +714,7 @@ async function runStress(getBackendLabel: () => string): Promise<void> {
   let basisGBS: string;
   try {
     setStatus('loading basis set…');
-    basisGBS = await fetchBasisGBS();
+    basisGBS = await loadBasisGBS(BASIS_NAME);
   } catch (e) {
     setStatus(`FAILED: ${e instanceof Error ? e.message : String(e)}`);
     state.running = false;

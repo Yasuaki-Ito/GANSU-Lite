@@ -1,0 +1,53 @@
+/* Demo pages with a wide control column of small cards */
+.opt-category-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.opt-scenario-card {
+  padding: 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+  flex: 0 0 auto;
+}
+.opt-scenario-card strong {
+  display: block;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.conv-desc {
+  display: block !important;
+  font-size: 0.68rem;
+  color: var(--color-text-dim);
+}
+.opt-summary h3 {
+  font-size: 0.82rem;
+  color: var(--color-converged);
+  margin-bottom: 8px;
+}
+.opt-progress {
+  height: 6px;
+  background: var(--color-progress-bg, #e0e4ea);
+  border-radius: 3px;
+  margin-top: 12px;
+  overflow: hidden;
+}
+.opt-summary table {
+  width: 100%;
+  font-size: 0.78rem;
+  border-collapse: collapse;
+}
+.opt-summary th {
+  font-size: 0.68rem;
+  color: var(--color-text-dim);
+  text-align: left;
+  padding: 2px 4px;
+  font-weight: 500;
+}
+.opt-page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px 20px;
+}

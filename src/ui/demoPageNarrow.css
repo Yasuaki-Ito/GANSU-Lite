@@ -1,0 +1,9 @@
+/* Narrow windows; comes after the styles of the page */
+@media (max-width: 700px) {
+  .opt-content {
+    flex-direction: column;
+  }
+  .opt-controls {
+    flex: none;
+  }
+}

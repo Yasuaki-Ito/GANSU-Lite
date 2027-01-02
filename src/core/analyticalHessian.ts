@@ -1071,6 +1071,9 @@ export async function computeFullAnalyticalHessian(
   const dim = nocc * nvir;
   const rhs = new Float64Array(ndim * dim);
   const h = 5e-6;
+  // For each perturbation, in the AO basis: skeleton Fock derivative and overlap derivative
+  const h1ao: Matrix[] = [], s1ao: Matrix[] = [];
+  const s1oo: Float64Array[] = []; // overlap derivative in the occ-occ MO block
 
   // Pre-compute all dG matrices in one pass (avoids 3N separate quartet loops)
   onProgress?.('Skeleton dG matrices...');
@@ -1125,58 +1128,30 @@ export async function computeFullAnalyticalHessian(
       for (let j = 0; j < n; j++)
         dF.set(i, j, dF.get(i, j) + dGmat.get(i, j));
 
-    // Transform to MO basis: dF_pq = Σ_μν C_μp dF_μν C_νq
-    // dS_pq = Σ_μν C_μp dS_μν C_νq
-    const dF_mo = new Matrix(n, n);
-    const dS_mo = new Matrix(n, n);
-    for (let p = 0; p < n; p++)
-      for (let q = 0; q < n; q++) {
-        let fv = 0, sv = 0;
-        for (let mu = 0; mu < n; mu++)
-          for (let nu = 0; nu < n; nu++) {
-            const cc = C.get(mu, p) * C.get(nu, q);
-            fv += cc * dF.get(mu, nu);
-            sv += cc * dS.get(mu, nu);
-          }
-        dF_mo.set(p, q, fv);
-        dS_mo.set(p, q, sv);
-      }
+    h1ao.push(dF);
+    s1ao.push(dS);
 
     // B^x_{ia} = dF_{ai} - ε_i dS_{ai}  (note: a=virtual, i=occupied)
     for (let i = 0; i < nocc; i++)
       for (let a = 0; a < nvir; a++) {
         const ai = i * nvir + a;
         const aMO = nocc + a;
-        rhs[pert * dim + ai] = -(dF_mo.get(aMO, i) - eps[i] * dS_mo.get(aMO, i));
+        let fv = 0, sv = 0;
+        for (let mu = 0; mu < n; mu++)
+          for (let nu = 0; nu < n; nu++) {
+            const cc = C.get(mu, aMO) * C.get(nu, i);
+            fv += cc * dF.get(mu, nu);
+            sv += cc * dS.get(mu, nu);
+          }
+        rhs[pert * dim + ai] = -(fv - eps[i] * sv);
       }
   }
 
   // Step 2b: occ-occ density response correction to CPHF RHS
   // D_oo = -2 C s1oo C^T → G(D_oo) → project to MO vir-occ → subtract from RHS
   {
-    // Compute s1oo for each perturbation (FD of S in MO occ-occ block)
     for (let pert = 0; pert < ndim; pert++) {
-      const atomIdx = Math.floor(pert / 3), dirIdx = pert % 3;
-      function shiftShellsRHS(delta: number): PrimitiveShell[] {
-        return shells.map(ps => {
-          if (ps.atomIndex !== atomIdx) return ps;
-          const c = { ...ps.coordinate };
-          if (dirIdx === 0) c.x += delta; else if (dirIdx === 1) c.y += delta; else c.z += delta;
-          return { ...ps, coordinate: c };
-        });
-      }
-      function shiftAtomsRHS(delta: number): Atom[] {
-        return atoms.map((a, i) => {
-          if (i !== atomIdx) return a;
-          const c = { ...a.coordinate };
-          if (dirIdx === 0) c.x += delta; else if (dirIdx === 1) c.y += delta; else c.z += delta;
-          return { ...a, coordinate: c };
-        });
-      }
-      const sp = shiftShellsRHS(h), sm = shiftShellsRHS(-h);
-      const ap = shiftAtomsRHS(h), am = shiftAtomsRHS(-h);
-      const ip = computeOneElectronIntegrals(sp, ap, norms, n);
-      const im = computeOneElectronIntegrals(sm, am, norms, n);
+      const dS = s1ao[pert];
 
       // s1oo[i,j] = C^T dS C (occ-occ block)
       const s1oo_pert = new Float64Array(nocc * nocc);
@@ -1185,9 +1160,11 @@ export async function computeFullAnalyticalHessian(
           let v = 0;
           for (let mu = 0; mu < n; mu++)
             for (let nu = 0; nu < n; nu++)
-              v += C.get(mu, i) * ((ip.overlap.get(mu, nu) - im.overlap.get(mu, nu)) / (2 * h)) * C.get(nu, j);
+              v += C.get(mu, i) * dS.get(mu, nu) * C.get(nu, j);
           s1oo_pert[i * nocc + j] = v;
         }
+
+      s1oo.push(s1oo_pert);
 
       // D_oo = -2 C_occ s1oo C_occ^T
       const D_oo = new Matrix(n, n);
@@ -1249,66 +1226,13 @@ export async function computeFullAnalyticalHessian(
   //   dm1[pert]  = response density in AO basis
   //   dm1e[pert] = energy-weighted response density
   //   mo_e1[pert] = orbital energy response (occ×occ)
-  // h1ao[pert] = dF_AO (skeleton Fock derivative, already computed as dF above)
-  // s1ao[pert] = dS_AO (already computed)
-
-  // We stored dS and dF matrices per perturbation in AO basis.
-  // Need to recompute them or store. Recompute:
-  const h1ao: Matrix[] = [], s1ao: Matrix[] = [];
-  const s1oo: Float64Array[] = []; // S^(1) in occ-occ MO block
   const dm1_all: Matrix[] = [];
   const dm1e_all: Matrix[] = [];
   const mo_e1_all: Float64Array[] = [];
   const responseDensity: Matrix[] = []; // dD/dR_x
 
   for (let pert = 0; pert < ndim; pert++) {
-    const atomIdx = Math.floor(pert / 3), dirIdx = pert % 3;
-    function shiftShells2(delta: number): PrimitiveShell[] {
-      return shells.map(ps => {
-        if (ps.atomIndex !== atomIdx) return ps;
-        const c = { ...ps.coordinate };
-        if (dirIdx === 0) c.x += delta; else if (dirIdx === 1) c.y += delta; else c.z += delta;
-        return { ...ps, coordinate: c };
-      });
-    }
-    function shiftAtoms2(delta: number): Atom[] {
-      return atoms.map((a, i) => {
-        if (i !== atomIdx) return a;
-        const c = { ...a.coordinate };
-        if (dirIdx === 0) c.x += delta; else if (dirIdx === 1) c.y += delta; else c.z += delta;
-        return { ...a, coordinate: c };
-      });
-    }
-    const sp = shiftShells2(h), sm = shiftShells2(-h);
-    const ap = shiftAtoms2(h), am = shiftAtoms2(-h);
-    const ip = computeOneElectronIntegrals(sp, ap, norms, n);
-    const im = computeOneElectronIntegrals(sm, am, norms, n);
-
-    const dS_ao = new Matrix(n, n), dH_ao = new Matrix(n, n);
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < n; j++) {
-        dS_ao.set(i, j, (ip.overlap.get(i, j) - im.overlap.get(i, j)) / (2 * h));
-        dH_ao.set(i, j, (ip.coreHamiltonian.get(i, j) - im.coreHamiltonian.get(i, j)) / (2 * h));
-      }
-    // Add dG from pre-computed matrices
-    const dGm = allDG[pert];
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j < n; j++)
-        dH_ao.set(i, j, dH_ao.get(i, j) + dGm.get(i, j));
-    h1ao.push(dH_ao); // h1ao = dH + dG = skeleton Fock derivative
-    s1ao.push(dS_ao);
-
-    // S^(1) in occ-occ MO block: s1oo[i,j] = C^T dS C restricted to occ×occ
-    const s1oo_pert = new Float64Array(nocc * nocc);
-    for (let i = 0; i < nocc; i++)
-      for (let j = 0; j < nocc; j++) {
-        let v = 0;
-        for (let mu = 0; mu < n; mu++)
-          for (let nu = 0; nu < n; nu++)
-            v += C.get(mu, i) * dS_ao.get(mu, nu) * C.get(nu, j);
-        s1oo_pert[i * nocc + j] = v;
-      }
-    s1oo.push(s1oo_pert);
+    const s1oo_pert = s1oo[pert];
 
     // Build mo1[p,i] = U[a,i] (vir-occ block) + (-0.5 S^(1)[j,i]) (occ-occ block)
     const mo1 = new Float64Array(n * nocc); // mo1[p*nocc+i]

@@ -1,0 +1,48 @@
+/* Demo pages with a narrow control column of one-line cards */
+.opt-page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px 20px;
+}
+.opt-controls h2 {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 10px 0 5px;
+}
+.opt-scenario-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.opt-scenario-card {
+  padding: 7px 12px;
+  border: 2px solid var(--color-border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.15s;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.opt-scenario-card:hover {
+  background: var(--color-surface-alt);
+  border-color: var(--color-text-dim);
+}
+.opt-scenario-card strong {
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.conv-desc {
+  font-size: 0.7rem;
+  color: var(--color-text-dim);
+}
+.opt-progress {
+  height: 6px;
+  background: var(--color-progress-bg, #e0e4ea);
+  border-radius: 3px;
+  margin-top: 10px;
+  overflow: hidden;
+}

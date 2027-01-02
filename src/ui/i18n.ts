@@ -304,6 +304,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'res.dipole.zTip': 'z-component of dipole vector',
     'res.dipole.auTip': 'Magnitude in atomic units (e·a₀)',
     'res.dipole.dbyTip': 'Magnitude in Debye (1 D = 3.336×10⁻³⁰ C·m)',
+    'res.dipole.ionNote': 'The dipole moment of an ion depends on the reference point; here it is the centre of the nuclear charges.',
 
     // Bond orders
     'res.bondOrders': 'Bond Orders (Mayer)',
@@ -348,6 +349,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'density.title': 'Density Matrix',
     'density.titleTip': 'Electron density matrix P — blue: negative, red: positive, white: zero',
     'density.noData': 'No density data.',
+    'density.hover': 'Point at a cell to see its value.',
 
     // MOrbVis panel
     'morbvis.heading': 'Molecular Orbital Visualization',
@@ -1042,6 +1044,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'res.dipole.zTip': '双極子ベクトルのz成分',
     'res.dipole.auTip': '原子単位での大きさ (e·a₀)',
     'res.dipole.dbyTip': 'Debye単位での大きさ (1 D = 3.336×10⁻³⁰ C·m)',
+    'res.dipole.ionNote': 'イオンの双極子モーメントは基準点によって変わります。ここでは核電荷の中心を基準にしています。',
 
     // Bond orders
     'res.bondOrders': '結合次数 (Mayer)',
@@ -1086,6 +1089,7 @@ const translations: Record<Lang, Record<string, string>> = {
     'density.title': '密度行列',
     'density.titleTip': '電子密度行列 P — 青: 負, 赤: 正, 白: ゼロ',
     'density.noData': '密度データがありません。',
+    'density.hover': 'マスを指すと値を表示します。',
 
     // MOrbVis panel
     'morbvis.heading': '分子軌道の可視化',
