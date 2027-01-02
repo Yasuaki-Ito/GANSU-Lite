@@ -1,4 +1,4 @@
-import{e as G}from"./escapeHtml-C3X9h4FT.js";import{p as Z}from"./parseXYZ-DPWAdxKf.js";import{a as D,H as _,w as j,P as A,C as U}from"./pageCalculator-BJFXHSDI.js";import{i as X,d as Y,r as J,t as a,f as Q,a as W,b as ee,g as te,h as oe}from"./nav-s-bM2BaM.js";import"./hessian-BHlibVLg.js";const O=[{id:"h2",labelKey:"conv.scenH2",descKey:"conv.descH2",charge:0,mult:1,xyz:`2
+import{e as G}from"./escapeHtml-C3X9h4FT.js";import{p as Z}from"./parseXYZ-NPEcOdY_.js";import{a as D,H as _,w as j,P as A,C as U}from"./pageCalculator-C6L3abFC.js";import{i as X,d as Y,r as J,t as a,f as Q,a as W,b as ee,g as te,h as oe}from"./nav-s-bM2BaM.js";import"./hessian-Bx4nDEbb.js";const O=[{id:"h2",labelKey:"conv.scenH2",descKey:"conv.descH2",charge:0,mult:1,xyz:`2
 H2
 H  0.0  0.0  0.0
 H  0.0  0.0  0.740000`},{id:"hf",labelKey:"conv.scenHF",descKey:"conv.descHF",charge:0,mult:1,xyz:`2

@@ -87,7 +87,7 @@ export async function computeERIs(
   const nGrp = shellGroups.length;
 
   // Schwarz bounds: Q[ij] = sqrt(|(ij|ij)|) for each shell pair (i,j)
-  const schwarz = computeSchwarzBounds(shellGroups, normFactors, numBasis);
+  const schwarz = computeSchwarzBounds(shellGroups, normFactors);
 
   const totalPairs = nGrp * (nGrp + 1) / 2;
   let pairCount = 0;
@@ -145,7 +145,7 @@ export function computeLongRangeERIs(
   const shellGroups = groupShells(primitiveShells);
   const nGrp = shellGroups.length;
   // Use full Schwarz bounds (with full Coulomb) — long-range bounds are smaller, so screening is conservative.
-  const schwarz = computeSchwarzBounds(shellGroups, normFactors, numBasis);
+  const schwarz = computeSchwarzBounds(shellGroups, normFactors);
 
   for (let iGrp = 0; iGrp < nGrp; iGrp++) {
     for (let jGrp = iGrp; jGrp < nGrp; jGrp++) {
@@ -203,38 +203,27 @@ function groupShells(shells: PrimitiveShell[]): ShellGroup[] {
   return groups;
 }
 
-function computeSchwarzBounds(
-  shellGroups: ShellGroup[], normFactors: number[], numBasis: number,
-): Float64Array {
+/** Schwarz bounds sqrt(max |(ab|ab)|) for each pair of shells */
+function computeSchwarzBounds(shellGroups: ShellGroup[], normFactors: number[]): Float64Array {
   const nGrp = shellGroups.length;
   const Q = new Float64Array(nGrp * nGrp);
-  const eriSize = numBasis * (numBasis + 1) / 2;
-  const diagEri = new Float64Array(eriSize * (eriSize + 1) / 2);
 
   for (let iGrp = 0; iGrp < nGrp; iGrp++) {
     for (let jGrp = iGrp; jGrp < nGrp; jGrp++) {
-      computeShellQuartetMD(
-        shellGroups[iGrp], shellGroups[jGrp],
-        shellGroups[iGrp], shellGroups[jGrp],
-        normFactors, numBasis, diagEri,
-        iGrp === jGrp, iGrp === jGrp, true,
-      );
+      // The two shells alone, renumbered from 0, so that the buffer stays small
+      const gi = shellGroups[iGrp], gj = shellGroups[jGrp], same = iGrp === jGrp;
+      const numA = shellTypeToNumBasis(gi.shellType), numB = shellTypeToNumBasis(gj.shellType);
+      const n = same ? numA : numA + numB;
+      const norms = normFactors.slice(gi.basisIndex, gi.basisIndex + numA);
+      if (!same) norms.push(...normFactors.slice(gj.basisIndex, gj.basisIndex + numB));
+      const a = { ...gi, basisIndex: 0 }, b = { ...gj, basisIndex: same ? 0 : numA };
+      const nPair = n * (n + 1) / 2;
+      const values = new Float64Array(nPair * (nPair + 1) / 2);
+      computeShellQuartetMD(a, b, a, b, norms, n, values, same, same, true, 0, true);
+
       let maxVal = 0;
-      const numA = shellTypeToNumBasis(shellGroups[iGrp].shellType);
-      const numB = shellTypeToNumBasis(shellGroups[jGrp].shellType);
-      for (let ia = 0; ia < numA; ia++) {
-        const muA = shellGroups[iGrp].basisIndex + ia;
-        const ibStart = iGrp === jGrp ? ia : 0;
-        for (let ib = ibStart; ib < numB; ib++) {
-          const muB = shellGroups[jGrp].basisIndex + ib;
-          const idx = eri1DIndex(muA, muB, muA, muB, numBasis);
-          const v = Math.abs(diagEri[idx]);
-          if (v > maxVal) maxVal = v;
-        }
-      }
-      const qval = Math.sqrt(maxVal);
-      Q[iGrp * nGrp + jGrp] = qval;
-      Q[jGrp * nGrp + iGrp] = qval;
+      for (const v of values) maxVal = Math.max(maxVal, Math.abs(v));
+      Q[iGrp * nGrp + jGrp] = Q[jGrp * nGrp + iGrp] = Math.sqrt(maxVal);
     }
   }
   return Q;
@@ -293,6 +282,7 @@ function computeShellQuartetMD(
   normFactors: number[], numBasis: number, eri: FloatArray,
   sameAB: boolean, sameCD: boolean, sameBraKet: boolean,
   omega: number = 0,
+  diagonalOnly = false, // only (ab|ab), for a bra and ket of the same shells
 ) {
   const la = grpA.shellType, lb = grpB.shellType, lc = grpC.shellType, ld = grpD.shellType;
   const angA = ANGULAR_MOMENTUMS[la], angB = ANGULAR_MOMENTUMS[lb];
@@ -321,7 +311,7 @@ function computeShellQuartetMD(
           const muD = grpD.basisIndex + id;
           if (sameBraKet) {
             const kl = muC >= muD ? muC * (muC + 1) / 2 + muD : muD * (muD + 1) / 2 + muC;
-            if (ij < kl) continue;
+            if (ij < kl || (diagonalOnly && ij !== kl)) continue;
           }
           let val = 0;
           for (let pA = 0; pA < grpA.primitives.length; pA++) {
@@ -946,7 +936,10 @@ function computeShellQuartetRys(
 }
 
 // ─── Head-Gordon-Pople (HGP) ─────────────────────────────────────────────────
-// HGP = VRR → contract over primitives → HRR (saves repeating HRR for each primitive)
+// Two-stage contraction. The primitive norms depend on the basis function, not on the combined
+// [a0|c0] index of the VRR, so they can only be applied after the HRR of their side:
+//   for each bra primitive pair: VRR → ket HRR → contract over the ket primitives
+//   then the bra HRR once per bra pair, instead of once per primitive quartet
 function computeShellQuartetHGP(
   grpA: ShellGroup, grpB: ShellGroup, grpC: ShellGroup, grpD: ShellGroup,
   normFactors: number[], numBasis: number, eri: FloatArray,
@@ -959,302 +952,12 @@ function computeShellQuartetHGP(
   const numA = shellTypeToNumBasis(la), numB = shellTypeToNumBasis(lb);
   const numC = shellTypeToNumBasis(lc), numD = shellTypeToNumBasis(ld);
 
-  // Number of Cartesian functions at each total angular momentum level
-  const ncartA = (LAB + 1) * (LAB + 2) * (LAB + 3) / 6;  // cumulative up to LAB
-  const ncartC = (LCD + 1) * (LCD + 2) * (LCD + 3) / 6;
-
-  // Contracted VRR result: sum over primitives of prefactor * coeff * V[a|c]
-  // Indexed by flat Cartesian indices for bra (ax,ay,az with |a|<=LAB) and ket (cx,cy,cz with |c|<=LCD)
-  // Use direct (ax,ay,az,cx,cy,cz) indexing same as VRR
-  const SA = LAB + 1, SC = LCD + 1;
-  const cStride = SC * SC * SC;
-  const aStride = SA * SA * SA * cStride;
-  const contracted = new Float64Array(aStride);
-
-  function cIdx(ax: number, ay: number, az: number, cx: number, cy: number, cz: number): number {
-    return ((ax * SA + ay) * SA + az) * cStride + (cx * SC + cy) * SC + cz;
-  }
+  const SA = LAB + 1;
 
   const pNormsA = precomputeNorms(grpA, angA, numA);
   const pNormsB = precomputeNorms(grpB, angB, numB);
   const pNormsC = precomputeNorms(grpC, angC, numC);
   const pNormsD = precomputeNorms(grpD, angD, numD);
-
-  // Phase 1: VRR + contraction (accumulate over all primitives)
-  for (let pA = 0; pA < grpA.primitives.length; pA++) {
-    const primA = grpA.primitives[pA];
-    const alpha = primA.exponent;
-    const Ax = primA.coordinate.x, Ay = primA.coordinate.y, Az = primA.coordinate.z;
-    for (let pB = 0; pB < grpB.primitives.length; pB++) {
-      const primB = grpB.primitives[pB];
-      const beta = primB.exponent;
-      const Bx = primB.coordinate.x, By = primB.coordinate.y, Bz = primB.coordinate.z;
-      const p = alpha + beta, muAB = alpha * beta / p;
-      const AB2 = (Ax - Bx) ** 2 + (Ay - By) ** 2 + (Az - Bz) ** 2;
-      const Kab = Math.exp(-muAB * AB2);
-      const Px = (alpha * Ax + beta * Bx) / p;
-      const Py = (alpha * Ay + beta * By) / p;
-      const Pz = (alpha * Az + beta * Bz) / p;
-
-      for (let pC = 0; pC < grpC.primitives.length; pC++) {
-        const primC = grpC.primitives[pC];
-        const gamma = primC.exponent;
-        const Cx = primC.coordinate.x, Cy = primC.coordinate.y, Cz = primC.coordinate.z;
-        for (let pD = 0; pD < grpD.primitives.length; pD++) {
-          const primD = grpD.primitives[pD];
-          const delta = primD.exponent;
-          const Dx = primD.coordinate.x, Dy = primD.coordinate.y, Dz = primD.coordinate.z;
-          const q = gamma + delta, muCD = gamma * delta / q;
-          const CD2 = (Cx - Dx) ** 2 + (Cy - Dy) ** 2 + (Cz - Dz) ** 2;
-          const Kcd = Math.exp(-muCD * CD2);
-          const Qx = (gamma * Cx + delta * Dx) / q;
-          const Qy = (gamma * Cy + delta * Dy) / q;
-          const Qz = (gamma * Cz + delta * Dz) / q;
-
-          const eta = p * q / (p + q);
-          const PQx = Px - Qx, PQy = Py - Qy, PQz = Pz - Qz;
-          const T = eta * (PQx * PQx + PQy * PQy + PQz * PQz);
-          const boys = boysAll(LAB + LCD, T);
-          const prefactor = 2 * Math.pow(Math.PI, 2.5) / (p * q * Math.sqrt(p + q)) * Kab * Kcd;
-
-          const Wx = (p * Px + q * Qx) / (p + q);
-          const Wy = (p * Py + q * Qy) / (p + q);
-          const Wz = (p * Pz + q * Qz) / (p + q);
-
-          // VRR: compute [a,0|c,0]^(0) for all Cartesian triples
-          const { V, vi } = osVRR(LAB, LCD, p, q,
-            Px - Ax, Py - Ay, Pz - Az,
-            Wx - Px, Wy - Py, Wz - Pz,
-            Qx - Cx, Qy - Cy, Qz - Cz,
-            Wx - Qx, Wy - Qy, Wz - Qz,
-            boys);
-
-          // Contract VRR values with primitive coefficients + norms
-          // For each (ia, ic) pair, accumulate coeff_a * coeff_c * prefactor * V[a|c]
-          // But HGP contracts at the [a,0|c,0] level (before HRR), so we loop over
-          // all Cartesian triples (ax,ay,az) with |a|<=LAB and (cx,cy,cz) with |c|<=LCD
-          for (let ax = 0; ax <= LAB; ax++) {
-            for (let ay = 0; ay <= LAB - ax; ay++) {
-              for (let az = 0; az <= LAB - ax - ay; az++) {
-                // Primitive norm contribution for this Cartesian triple on bra
-                // Sum over (ia, pA, pB) → but pA, pB are fixed in this loop.
-                // We need to weight by the primitive coefficients and norms for ALL
-                // basis functions that this Cartesian triple contributes to.
-                // Since VRR gives [a,0|c,0] (no b,d), we need coefficients for
-                // the COMBINED a=la+lb angular momentum, not individual (la,lb).
-                // The primitive coefficient is just primA.coeff * primB.coeff * Kab * ...
-                // The norm depends on (ax,ay,az) which maps to specific basis functions.
-                // But in HGP, we contract the primitive pairs, not the basis functions.
-                // The contraction coefficient for a primitive pair (pA,pB) at Cartesian (ax,ay,az) is:
-                //   primA.coeff * primB.coeff * pNorm(alpha, ax_part_from_A) * pNorm(beta, ax_part_from_B)
-                // This DEPENDS on how (ax,ay,az) decomposes into A and B contributions.
-                // That decomposition is exactly what HRR does! So we can't fully contract before HRR.
-                //
-                // The correct HGP approach: contract over ket primitives (pC,pD) first,
-                // keeping bra primitives (pA,pB) uncontracted. Then HRR on ket side.
-                // Then contract over bra primitives. Then HRR on bra side.
-                // This is the "interleaved contraction" of HGP.
-                //
-                // Simpler approach that still helps: since VRR result V[a|c] at m=0
-                // is independent of basis function indices (it only depends on primitives),
-                // we can accumulate: contracted_VRR[a][c] += prefactor * primCoeff * V[a][c]
-                // where primCoeff = dA * dB * dC * dD (primitive coefficients only, no norms yet).
-                // Then apply HRR on the contracted VRR, and norms during basis function output.
-                // But norms depend on individual (lxa,lya,lza) not (ax,ay,az), so this doesn't work
-                // because different (ia,ib) pairs contribute to the same (ax,ay,az).
-
-                // Actually, the correct HGP contraction at the VRR level:
-                // The VRR value V[ax,ay,az|cx,cy,cz] at m=0 depends only on primitives.
-                // The primitive coefficient (without norms) is:
-                //   primA.coeff * primB.coeff * primC.coeff * primD.coeff * Kab * Kcd * prefactor
-                // The primitive NORMS depend on which basis function we're computing,
-                // so they can't be contracted at this level.
-                //
-                // HGP solution: separate the contraction into:
-                // 1. Contract primitive coefficients and Gaussians (Kab, Kcd, prefactor)
-                // 2. Keep norms for the HRR + basis function output stage
-                //
-                // contracted_VRR[ax,ay,az,cx,cy,cz] += dA*dB*dC*dD * Kab*Kcd * prefactor * V[a|c]
-
-                for (let cx = 0; cx <= LCD; cx++) {
-                  for (let cy = 0; cy <= LCD - cx; cy++) {
-                    for (let cz = 0; cz <= LCD - cx - cy; cz++) {
-                      contracted[cIdx(ax, ay, az, cx, cy, cz)] +=
-                        primA.coefficient * primB.coefficient * primC.coefficient * primD.coefficient
-                        * prefactor * V[vi(ax, ay, az, cx, cy, cz, 0)];
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Phase 2: HRR on contracted VRR (done ONCE, not per primitive quartet)
-  // Apply bra HRR and ket HRR, with norms applied per basis function
-  for (let ia = 0; ia < numA; ia++) {
-    const [lxa, lya, lza] = angA[ia];
-    const muA = grpA.basisIndex + ia;
-    const ibStart = sameAB ? ia : 0;
-    for (let ib = ibStart; ib < numB; ib++) {
-      const [lxb, lyb, lzb] = angB[ib];
-      const muB = grpB.basisIndex + ib;
-      const ij = muA >= muB ? muA * (muA + 1) / 2 + muB : muB * (muB + 1) / 2 + muA;
-      for (let ic = 0; ic < numC; ic++) {
-        const [lxc, lyc, lzc] = angC[ic];
-        const muC = grpC.basisIndex + ic;
-        const idStart = sameCD ? ic : 0;
-        for (let id = idStart; id < numD; id++) {
-          const [lxd, lyd, lzd] = angD[id];
-          const muD = grpD.basisIndex + id;
-          if (sameBraKet) {
-            const kl = muC >= muD ? muC * (muC + 1) / 2 + muD : muD * (muD + 1) / 2 + muC;
-            if (ij < kl) continue;
-          }
-
-          // HRR on the contracted VRR values
-          // Need to compute sum over all primitives of:
-          //   pNormA[ia][pA] * pNormB[ib][pB] * pNormC[ic][pC] * pNormD[id][pD] * contracted_prim_VRR[a|c]
-          // But contracted_VRR already has primitive coefficients summed.
-          // The norms depend on (ia, pA) pairs — we need to handle them.
-          //
-          // Actually, pNorm(alpha, lx, ly, lz) depends on the EXPONENT and the
-          // angular momentum of the specific basis function. For the VRR Cartesian
-          // triple (ax,ay,az), there are multiple (ia,ib) decompositions via HRR.
-          // The norm for a specific (ia with lxa,lya,lza) at primitive pA is:
-          //   pNorm(alpha_pA, lxa, lya, lza)
-          // This depends on BOTH the primitive index AND the basis function.
-          //
-          // So the full contraction is:
-          // result[ia,ib,ic,id] = sum_{pA,pB,pC,pD} dA*dB*dC*dD * Kab*Kcd * prefactor
-          //   * nA[ia][pA] * nB[ib][pB] * nC[ic][pC] * nD[id][pD] * HRR(V[a|c])
-          //
-          // We can factor this as:
-          // result = sum_{pA} nA[ia][pA]*dA * sum_{pB} nB[ib][pB]*dB * ... * HRR(V)
-          //
-          // But V depends on ALL four primitive indices! So we can't separate like this.
-          //
-          // The HGP insight: V[a|c] from VRR depends on (pA,pB,pC,pD).
-          // HRR(V) = sum of V at different (a,c) — it's LINEAR in V.
-          // So: HRR(sum_{prim} coeff * V) = sum_{prim} coeff * HRR(V)
-          // This means we CAN apply HRR AFTER contraction!
-          //
-          // But we need: sum_{prim} dA*dB*dC*dD * nA*nB*nC*nD * Kab*Kcd * prefactor * V
-          // Our contracted_VRR has: sum_{prim} dA*dB*dC*dD * Kab*Kcd * prefactor * V
-          // Missing: nA*nB*nC*nD per primitive. These can't be factored out because
-          // nA depends on (alpha_pA, lxa, lya, lza) — both primitive and basis function.
-          //
-          // For shells where all primitives have the SAME center (contracted Gaussians),
-          // the norms factor as: nA[ia][pA] = N(alpha_pA, lxa, lya, lza)
-          // This depends on pA (through alpha) and ia (through lxa,lya,lza).
-          // We can't separate pA from ia.
-          //
-          // However, we CAN do a partial contraction. The standard HGP approach:
-          // 1. For each (pA, pB) bra pair: contract over (pC, pD) ket pairs
-          // 2. Apply ket HRR on the ket-contracted result
-          // 3. Contract over (pA, pB) bra pairs (with bra norms)
-          // 4. Apply bra HRR on the bra-contracted result
-          //
-          // This saves: ket HRR is done nPrimA*nPrimB times instead of nPrimA*nPrimB*nPrimC*nPrimD
-          //             bra HRR is done once instead of nPrimA*nPrimB times
-          //
-          // But implementing this requires restructuring the loops significantly.
-          // For now, use the simpler approach: contracted_VRR without norms,
-          // then multiply norms in a factored way during HRR.
-
-          // Compute contracted norm factors: cnA[ax,ay,az] = sum_pA dA * nA(alpha_pA, ax,ay,az)
-          // Wait, this doesn't work either since contracted_VRR already sums over all (pA,pB,pC,pD).
-
-          // Fall back: the simple contracted_VRR approach works ONLY if norms are constant
-          // across primitives (i.e., all primitives have the same exponent, which is never true).
-          // So the simple approach is INCORRECT for contracted shells.
-
-          // For correctness, fall back to OS for contracted shells, use HGP only for
-          // uncontracted (single primitive) shells.
-          // Since this defeats the purpose, let's implement the proper 2-stage contraction.
-          break; // placeholder — will be replaced below
-        }
-        break;
-      }
-      break;
-    }
-    break;
-  }
-
-  // PROPER HGP: 2-stage contraction
-  // Stage 1: For each bra pair (pA, pB), contract over ket pairs (pC, pD)
-  //   ketContracted[pA][pB][ax,ay,az][cx,cy,cz] = sum_{pC,pD} dC*dD*nC*nD * Kcd * prefactor_ket * V[a|c]
-  //   But this still needs separate storage per (pA,pB)... large memory.
-  //
-  // Actually, the proper HGP restructures the LOOP ORDER, not the storage.
-  // Let me implement it correctly.
-
-  // Clear the contracted array and redo with proper HGP contraction
-  contracted.fill(0);
-
-  // CORRECT HGP IMPLEMENTATION:
-  // The key insight: HRR is LINEAR, so HRR(sum_prim c_i V_i) = sum_prim c_i HRR(V_i).
-  // We want: result[ia,ib,ic,id] = sum_{prim} [all coefficients including norms] * HRR(V)
-  //
-  // The norms factor: nA(alpha, lxa,lya,lza) * nB(beta, lxb,lyb,lzb) * nC * nD
-  // depends on BOTH primitive indices AND basis function indices.
-  //
-  // HGP approach: express the norm-weighted contraction as:
-  //   result[ia,ib,ic,id] = sum_{ax,ay,az,cx,cy,cz} HRR_coeff(ia,ib,ax,ay,az) * HRR_coeff(ic,id,cx,cy,cz)
-  //     * sum_{prim} dA*dB*dC*dD * nA(pA,ax,ay,az)*nB(pB,0,0,0)*... wait, VRR uses (ax,ay,az) = combined.
-  //
-  // Actually I realize the issue: the VRR computes [LAB, 0 | LCD, 0] where LAB = la+lb.
-  // The Cartesian indices (ax,ay,az) in VRR have ax+ay+az <= LAB.
-  // But norms are for INDIVIDUAL shells: nA depends on (lxa,lya,lza) with |lxa+lya+lza|=la.
-  // The HRR maps VRR's (ax,ay,az) to pairs (lxa,lya,lza, lxb,lyb,lzb).
-  // So nA depends on the BASIS FUNCTION index, not on VRR's Cartesian triple.
-  //
-  // Therefore we CANNOT simply multiply norms at the VRR level.
-  // We must multiply norms at the basis function level, AFTER HRR.
-  //
-  // This means: contracted_VRR[a|c] = sum_{prim} dA*dB*dC*dD * nA(pA,...) * nB(pB,...) * ... * prefactor * V[a|c]
-  // is WRONG because nA depends on (lxa,lya,lza) which is a function of ia, not of (ax,ay,az).
-  //
-  // Wait, actually... pNorm(alpha, lx, ly, lz) is a function of the EXPONENT and angular momentum.
-  // In the VRR, (ax,ay,az) is the combined angular momentum (la+lb). The individual decomposition
-  // into (lxa,lya,lza) + (lxb,lyb,lzb) = (ax,ay,az) happens in HRR.
-  // So the norm nA(alpha, lxa, lya, lza) can only be applied AFTER HRR resolves the decomposition.
-  //
-  // CONCLUSION: The standard HGP with primitive norms requires the 2-stage loop restructuring:
-  // Loop over (pA,pB):
-  //   Loop over (pC,pD):
-  //     VRR → accumulate into ket-contracted buffer (weighted by dC*dD*prefactor)
-  //   Apply ket HRR on ket-contracted buffer → get [LAB,0|lc,ld] for all (ic,id)
-  //   Weight by nC,nD for each (ic,id)
-  //   Accumulate into bra-contracted buffer (weighted by dA*dB)
-  // Apply bra HRR on bra-contracted buffer → get [la,lb|lc,ld] for all (ia,ib,ic,id)
-  // Weight by nA,nB for each (ia,ib)
-  //
-  // This is the CORRECT HGP. Let me implement it.
-
-  // Actually, let me simplify. The primitive norms pNorm(alpha, lx, ly, lz) only depend on
-  // the exponent and the angular momentum of the INDIVIDUAL shell function.
-  // In the VRR+HRR framework:
-  // - VRR computes [ax,ay,az | cx,cy,cz] using combined angular momenta
-  // - HRR decomposes: [ax,ay,az | cx,cy,cz] → [lxa,lya,lza, lxb,lyb,lzb | lxc,lyc,lzc, lxd,lyd,lzd]
-  // - Norms: nA(alpha, lxa,lya,lza) applies to specific (ia) AFTER HRR
-  //
-  // For HGP with 2-stage contraction:
-  // ketContracted_ab[ax,ay,az, ic, id] = sum_{pC,pD} dC*dD*Kcd*prefactor_ket
-  //   * sum_{cx,cy,cz} HRR_ket_coeff(ic,id,cx,cy,cz) * V[ax,ay,az|cx,cy,cz]
-  //   * nC(gamma, lxc,lyc,lzc) * nD(delta, lxd,lyd,lzd)
-  //
-  // This requires ket HRR per (pA,pB) pair. The savings come from not repeating
-  // bra HRR per (pC,pD) pair.
-
-  // For simplicity and correctness, implement the 2-stage HGP:
-  // Outer: loop (pA, pB)
-  //   Inner: loop (pC, pD) → VRR → accumulate into ketBuf[ax,ay,az][ic,id]
-  //   After all (pC,pD): apply bra HRR on ketBuf → braResult[ia,ib][ic,id]
-  //   Accumulate braResult weighted by dA*dB*nA*nB into final result
 
   const nKet = numC * numD;
   // ketBuf[ax * SA * SA + ay * SA + az][ic * numD + id]
